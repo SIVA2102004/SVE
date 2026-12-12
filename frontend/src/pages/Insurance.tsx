@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import api from '../api/client';
 import { formatINR } from '../utils/formatters';
 import { useSocket } from '../context/SocketContext';
@@ -14,6 +14,7 @@ import {
   Trash2,
   Search,
   ArrowUpDown,
+  ChevronDown,
 } from 'lucide-react';
 
 interface InsurancePolicy {
@@ -169,6 +170,50 @@ function computePolicyPaymentTotals(p: InsurancePolicy) {
   };
 }
 
+const MONTH_OPTIONS = [
+  { index: 0, short: 'Jan', full: 'January' },
+  { index: 1, short: 'Feb', full: 'February' },
+  { index: 2, short: 'Mar', full: 'March' },
+  { index: 3, short: 'Apr', full: 'April' },
+  { index: 4, short: 'May', full: 'May' },
+  { index: 5, short: 'Jun', full: 'June' },
+  { index: 6, short: 'Jul', full: 'July' },
+  { index: 7, short: 'Aug', full: 'August' },
+  { index: 8, short: 'Sep', full: 'September' },
+  { index: 9, short: 'Oct', full: 'October' },
+  { index: 10, short: 'Nov', full: 'November' },
+  { index: 11, short: 'Dec', full: 'December' },
+];
+
+function getPolicyUpcomingDueMonths(p: InsurancePolicy): Set<number> {
+  const months = new Set<number>();
+  if (p.status === 'COMPLETED' || p.status === 'PAID') return months;
+
+  const nextDue = toUTCDateOnly(p.nextPaymentDate) || toUTCDateOnly(p.expiryDate);
+  if (p.frequency === 'SINGLE') {
+    if (nextDue) months.add(nextDue.getUTCMonth());
+    return months;
+  }
+
+  const start = toUTCDateOnly(p.startDate) || nextDue;
+  const end = toUTCDateOnly(p.expiryDate) || nextDue;
+  if (!start || !end) return months;
+
+  const stepMonths = INSURANCE_MONTHS_MAP[p.frequency] || 12;
+  for (let k = 0; k < 600; k++) {
+    const d = addMonthsUTCClient(start, k * stepMonths);
+    if (d > end) break;
+    if (!nextDue || d >= nextDue) {
+      months.add(d.getUTCMonth());
+    }
+    if (months.size === 12) break;
+  }
+  if (months.size === 0 && nextDue) {
+    months.add(nextDue.getUTCMonth());
+  }
+  return months;
+}
+
 const Insurance: React.FC = () => {
   const [policies, setPolicies] = useState<InsurancePolicy[]>([]);
   const [loading, setLoading] = useState(true);
@@ -181,7 +226,10 @@ const Insurance: React.FC = () => {
   const [payMode, setPayMode] = useState('BANK');
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DUE_SOON' | 'OVERDUE' | 'COMPLETED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'BY_MONTH' | 'OVERDUE' | 'COMPLETED'>('ALL');
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
+  const [monthDropdownOpen, setMonthDropdownOpen] = useState(false);
+  const monthDropdownRef = useRef<HTMLDivElement | null>(null);
   const [startDateOrder, setStartDateOrder] = useState<'desc' | 'asc'>('desc');
 
   // Form State
@@ -235,6 +283,16 @@ const Insurance: React.FC = () => {
   useEffect(() => {
     if (lastEvent) fetchPolicies();
   }, [lastEvent]);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (monthDropdownRef.current && !monthDropdownRef.current.contains(e.target as Node)) {
+        setMonthDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const resetForm = () => {
     setEditingPolicy(null);
@@ -436,26 +494,34 @@ const Insurance: React.FC = () => {
     }
   };
 
-  // Filter policies based on active global scope, search, and renewal status, sorted by Start Date
-  const filteredPolicies = policies
-    .filter((p) => {
-      const scopeMatch = scope === 'OVERALL' ? true : (p.scope || 'BUSINESS') === scope;
-      if (!scopeMatch) return false;
-      const q = search.toLowerCase();
-      const searchMatch =
-        !q ||
-        p.policyName.toLowerCase().includes(q) ||
-        p.company.toLowerCase().includes(q) ||
-        p.policyNumber.toLowerCase().includes(q) ||
-        (p.policyHolder && p.policyHolder.toLowerCase().includes(q));
-      if (!searchMatch) return false;
+  const baseScopedPolicies = policies.filter((p) => {
+    const scopeMatch = scope === 'OVERALL' ? true : (p.scope || 'BUSINESS') === scope;
+    if (!scopeMatch) return false;
+    const q = search.toLowerCase();
+    return (
+      !q ||
+      p.policyName.toLowerCase().includes(q) ||
+      p.company.toLowerCase().includes(q) ||
+      p.policyNumber.toLowerCase().includes(q) ||
+      (p.policyHolder && p.policyHolder.toLowerCase().includes(q))
+    );
+  });
 
+  const monthDueCounts = Array.from({ length: 12 }, (_, mIdx) =>
+    baseScopedPolicies.filter((p) => getPolicyUpcomingDueMonths(p).has(mIdx)).length
+  );
+
+  // Filter policies based on active global scope, search, and renewal status/month, sorted by Start Date
+  const filteredPolicies = baseScopedPolicies
+    .filter((p) => {
       const isCompletedPolicy = p.status === 'COMPLETED' || p.status === 'PAID';
       if (statusFilter === 'COMPLETED') return isCompletedPolicy;
+      if (statusFilter === 'BY_MONTH' && selectedMonth !== null) {
+        return getPolicyUpcomingDueMonths(p).has(selectedMonth);
+      }
 
       const dueTarget = p.nextPaymentDate || p.expiryDate;
       const daysLeft = Math.ceil((new Date(dueTarget).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-      if (statusFilter === 'DUE_SOON') return !isCompletedPolicy && daysLeft >= 0 && daysLeft <= 30;
       if (statusFilter === 'OVERDUE') return !isCompletedPolicy && daysLeft < 0;
       return true;
     })
@@ -704,21 +770,114 @@ const Insurance: React.FC = () => {
             <span>Start Date: {startDateOrder === 'desc' ? 'Newest ↓' : 'Oldest ↑'}</span>
           </button>
           <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
-            {(['ALL', 'DUE_SOON', 'OVERDUE', 'COMPLETED'] as const).map((tab) => (
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter('ALL');
+                setSelectedMonth(null);
+                setMonthDropdownOpen(false);
+              }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                statusFilter === 'ALL' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              All
+            </button>
+
+            <div className="relative" ref={monthDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setMonthDropdownOpen((prev) => !prev)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                  statusFilter === 'BY_MONTH' && selectedMonth !== null
+                    ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200'
+                    : 'text-slate-600 hover:text-slate-800'
+                }`}
+              >
+                <Calendar className="w-3 h-3" />
+                <span>
+                  {statusFilter === 'BY_MONTH' && selectedMonth !== null
+                    ? `${MONTH_OPTIONS[selectedMonth].full} (${monthDueCounts[selectedMonth]})`
+                    : 'Month'}
+                </span>
+                <ChevronDown className={`w-3 h-3 transition-transform ${monthDropdownOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {monthDropdownOpen && (
+                <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-3 z-30">
+                  <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Filter Dues By Month
+                    </span>
+                    {selectedMonth !== null && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMonth(null);
+                          setStatusFilter('ALL');
+                          setMonthDropdownOpen(false);
+                        }}
+                        className="text-[11px] font-bold text-rose-600 hover:text-rose-700"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {MONTH_OPTIONS.map((m) => {
+                      const count = monthDueCounts[m.index];
+                      const isActive = statusFilter === 'BY_MONTH' && selectedMonth === m.index;
+                      return (
+                        <button
+                          key={m.index}
+                          type="button"
+                          onClick={() => {
+                            setSelectedMonth(m.index);
+                            setStatusFilter('BY_MONTH');
+                            setMonthDropdownOpen(false);
+                          }}
+                          className={`px-2 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between transition-all ${
+                            isActive
+                              ? 'bg-indigo-600 text-white shadow-sm'
+                              : count > 0
+                              ? 'bg-slate-50 hover:bg-indigo-50 text-slate-800 border border-slate-200/80'
+                              : 'bg-slate-50/50 text-slate-400 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span>{m.short}</span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                              isActive
+                                ? 'bg-white/20 text-white'
+                                : count > 0
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : 'bg-slate-200/60 text-slate-400'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {(['OVERDUE', 'COMPLETED'] as const).map((tab) => (
               <button
                 key={tab}
-                onClick={() => setStatusFilter(tab)}
+                type="button"
+                onClick={() => {
+                  setStatusFilter(tab);
+                  setSelectedMonth(null);
+                  setMonthDropdownOpen(false);
+                }}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                   statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
-                {tab === 'ALL'
-                  ? 'All'
-                  : tab === 'DUE_SOON'
-                  ? 'Due <= 30d'
-                  : tab === 'OVERDUE'
-                  ? 'Overdue'
-                  : 'Paid / Completed'}
+                {tab === 'OVERDUE' ? 'Overdue' : 'Paid / Completed'}
               </button>
             ))}
           </div>
