@@ -506,9 +506,9 @@ const Insurance: React.FC = () => {
       : 0;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-4 max-w-7xl mx-auto">
       {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
         <div>
           <div className="flex items-center space-x-2">
             <h2 className="text-2xl font-black text-slate-800 tracking-tight">Insurance Portfolio</h2>
@@ -535,8 +535,8 @@ const Insurance: React.FC = () => {
         </div>
       </div>
 
-      {/* Three Live Summary Boxes (All Policies or Selected Policy) */}
-      <div className="space-y-2.5">
+      {/* Three Live Summary Boxes (All Policies or Selected Policy) - Sticky so selection updates stay visible */}
+      <div className="sticky -top-4 md:-top-6 lg:-top-8 z-20 bg-slate-50/95 backdrop-blur-sm pt-1 pb-2 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <p className="text-xs font-bold text-slate-600">
             {selectedPolicy ? (
@@ -673,8 +673,9 @@ const Insurance: React.FC = () => {
         </div>
       </div>
 
-      {/* Grid of Policies */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      {/* Dedicated Scrollable Grid of Policies (keeps Top Boxes pinned above while scrolling cards) */}
+      <div className="max-h-[58vh] md:max-h-[calc(100vh-375px)] overflow-y-auto pr-1.5 pb-16 rounded-2xl border border-slate-200/60 bg-slate-100/40 p-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {loading ? (
           <div className="col-span-full py-16 text-center text-slate-400 flex flex-col items-center justify-center space-y-2">
             <RefreshCw className="w-8 h-8 animate-spin text-brand-600" />
@@ -886,6 +887,7 @@ const Insurance: React.FC = () => {
             );
           })
         )}
+      </div>
       </div>
 
       {/* CREATE / EDIT POLICY MODAL */}
