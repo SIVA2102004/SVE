@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/client';
 import { formatDate, formatTime } from '../utils/formatters';
-import { ShieldAlert, RefreshCw, User, Terminal } from 'lucide-react';
+import { RefreshCw, Search } from 'lucide-react';
 
 const AuditLogs: React.FC = () => {
   const [logs, setLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState('ALL');
 
   const fetchLogs = async () => {
     try {
@@ -33,6 +35,20 @@ const AuditLogs: React.FC = () => {
     fetchLogs();
   }, []);
 
+  const uniqueActions = Array.from(new Set(logs.map((l) => l.action).filter(Boolean)));
+  const filteredLogs = logs.filter((log) => {
+    if (actionFilter !== 'ALL' && log.action !== actionFilter) return false;
+    const q = search.toLowerCase();
+    return (
+      !q ||
+      (log.action || '').toLowerCase().includes(q) ||
+      (log.entity || '').toLowerCase().includes(q) ||
+      (log.user?.fullName || '').toLowerCase().includes(q) ||
+      (log.user?.email || '').toLowerCase().includes(q) ||
+      (log.details || '').toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Top Banner */}
@@ -52,14 +68,40 @@ const AuditLogs: React.FC = () => {
         </button>
       </div>
 
+      {/* Search & Action Filter */}
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search audit logs by user, action, entity, or details..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+          />
+        </div>
+        <select
+          value={actionFilter}
+          onChange={(e) => setActionFilter(e.target.value)}
+          className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        >
+          <option value="ALL">All Actions ({logs.length})</option>
+          {uniqueActions.map((act) => (
+            <option key={act} value={act}>
+              {act}
+            </option>
+          ))}
+        </select>
+      </div>
+
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         {loading ? (
           <div className="py-16 text-center text-slate-400 flex flex-col items-center justify-center space-y-2">
             <RefreshCw className="w-8 h-8 animate-spin text-brand-600" />
             <span>Loading security audit logs...</span>
           </div>
-        ) : logs.length === 0 ? (
-          <div className="py-16 text-center text-slate-400 font-medium">No audit logs recorded yet.</div>
+        ) : filteredLogs.length === 0 ? (
+          <div className="py-16 text-center text-slate-400 font-medium">No audit logs found matching filters.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
@@ -74,7 +116,7 @@ const AuditLogs: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {logs.map((log) => {
+                {filteredLogs.map((log) => {
                   let formattedDetails = '';
                   if (log.details) {
                     try {

@@ -98,14 +98,15 @@ export const getDashboardMetrics = async (req: AuthRequest, res: Response) => {
     let todayIncomePaise = 0;
     let todayExpensePaise = 0;
     todayTransactions.forEach((tx) => {
-      if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT') {
+      if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT' || tx.type === 'CHIT_PAYOUT') {
         todayIncomePaise += tx.amount;
       } else if (
         tx.type === 'EXPENSE' ||
         tx.type === 'PAYABLE_PAYMENT' ||
         tx.type === 'SALARY' ||
         tx.type === 'EMI' ||
-        tx.type === 'INSURANCE'
+        tx.type === 'INSURANCE' ||
+        tx.type === 'CHIT_CONTRIBUTION'
       ) {
         todayExpensePaise += tx.amount;
       }
@@ -115,7 +116,7 @@ export const getDashboardMetrics = async (req: AuthRequest, res: Response) => {
     let monthExpensePaise = 0;
     const categoryTotals: Record<string, number> = {};
     monthTransactions.forEach((tx) => {
-      if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT') {
+      if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT' || tx.type === 'CHIT_PAYOUT') {
         monthIncomePaise += tx.amount;
       } else {
         if (
@@ -123,7 +124,8 @@ export const getDashboardMetrics = async (req: AuthRequest, res: Response) => {
           tx.type === 'PAYABLE_PAYMENT' ||
           tx.type === 'SALARY' ||
           tx.type === 'EMI' ||
-          tx.type === 'INSURANCE'
+          tx.type === 'INSURANCE' ||
+          tx.type === 'CHIT_CONTRIBUTION'
         ) {
           monthExpensePaise += tx.amount;
         }
@@ -166,6 +168,16 @@ export const getDashboardMetrics = async (req: AuthRequest, res: Response) => {
       })),
     ];
 
+    const [pendingReminders, activeInsuranceCount, activeChitsCount] = await Promise.all([
+      prisma.reminder.findMany({
+        where: { isCompleted: false, dueDate: { lte: next7Days } },
+        orderBy: { dueDate: 'asc' },
+        take: 6,
+      }),
+      prisma.insurancePolicy.count({ where: { status: 'ACTIVE' } }),
+      prisma.chitScheme.count({ where: { status: 'ACTIVE' } }),
+    ]);
+
     res.json({
       currentBalance: currentBalancePaise,
       accounts: {
@@ -186,6 +198,9 @@ export const getDashboardMetrics = async (req: AuthRequest, res: Response) => {
       monthlyEmiCommitment: monthlyEmiPaise,
       activeStaffCount: activeStaff.length,
       monthlySalaryLiability: monthlySalaryPaise,
+      activeInsuranceCount,
+      activeChitsCount,
+      pendingReminders,
       upcomingPayments: upcomingList,
       recentTransactions,
       expenseCategories: Object.entries(categoryTotals).map(([name, amount]) => ({

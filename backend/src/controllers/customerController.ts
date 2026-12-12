@@ -186,13 +186,17 @@ export const recordCustomerPayment = async (req: AuthRequest, res: Response) => 
     const { customerId } = req.params;
     const {
       amountRupees,
-      paymentMethod = 'CASH',
+      paymentMethod,
+      paymentMode,
       paymentMethodAccountId,
+      paymentAccountId,
       receivableId,
       notes,
       paymentDate,
       idempotencyKey,
     } = req.body;
+    const resolvedMethod = paymentMethod || paymentMode || 'CASH';
+    const resolvedAccountId = paymentMethodAccountId || paymentAccountId || null;
 
     const payPaise = rupeesToPaise(amountRupees);
     if (payPaise <= 0) {
@@ -241,8 +245,8 @@ export const recordCustomerPayment = async (req: AuthRequest, res: Response) => 
           date: txDate,
           type: 'CUSTOMER_INCOME',
           amount: payPaise,
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           customerId,
           receivableId: targetRecId || null,
           notes,
@@ -258,8 +262,8 @@ export const recordCustomerPayment = async (req: AuthRequest, res: Response) => 
           type: 'RECEIVABLE_PAYMENT',
           category: 'Customer Payment',
           amount: payPaise,
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           source: customer.name,
           destination: 'Shop Account',
           reference: receiptNumber,
@@ -293,9 +297,9 @@ export const recordCustomerPayment = async (req: AuthRequest, res: Response) => 
       }
 
       // 7. Increment Payment Account balance
-      if (paymentMethodAccountId) {
+      if (resolvedAccountId) {
         await tx.paymentMethodAccount.update({
-          where: { id: paymentMethodAccountId },
+          where: { id: resolvedAccountId },
           data: { currentBalance: { increment: payPaise } },
         });
       }
@@ -310,7 +314,7 @@ export const recordCustomerPayment = async (req: AuthRequest, res: Response) => 
           entityId: payment.id,
           amount: payPaise,
           transactionId: transaction.id,
-          details: JSON.stringify({ customer: customer.name, receiptNumber, paymentMethod }),
+          details: JSON.stringify({ customer: customer.name, receiptNumber, paymentMethod: resolvedMethod }),
         },
       });
 

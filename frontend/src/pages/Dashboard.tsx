@@ -8,15 +8,14 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   TrendingUp,
-  TrendingDown,
-  Building,
-  CreditCard,
-  Users,
-  AlertTriangle,
   Calendar,
   Clock,
   ArrowRight,
   RefreshCw,
+  Bell,
+  Shield,
+  Coins,
+  PiggyBank,
 } from 'lucide-react';
 import {
   BarChart,
@@ -41,7 +40,21 @@ const Dashboard: React.FC = () => {
   const fetchDashboard = async () => {
     try {
       const res = await api.get('/dashboard');
-      setData(res.data?.data || res.data);
+      const raw = res.data?.data || res.data;
+      if (raw && Array.isArray(raw.recentTransactions)) {
+        raw.recentTransactions = raw.recentTransactions.map((tx: any) => ({
+          ...tx,
+          direction:
+            tx.direction ||
+            (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT' || tx.type === 'CHIT_PAYOUT'
+              ? 'IN'
+              : 'OUT'),
+          partyName: tx.partyName || tx.source || tx.destination,
+          paymentAccount: tx.paymentAccount || tx.paymentMethodAccount,
+          createdAt: tx.date || tx.createdAt,
+        }));
+      }
+      setData(raw);
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to load dashboard data');
     } finally {
@@ -130,9 +143,10 @@ const Dashboard: React.FC = () => {
           </div>
           <div>
             <div className="text-2xl font-black text-white">{formatINR(data.currentBalance)}</div>
-            <div className="mt-2 pt-2 border-t border-navy-800 flex justify-between text-[11px] text-slate-400">
+            <div className="mt-2 pt-2 border-t border-navy-800 flex flex-wrap justify-between gap-1 text-[10px] text-slate-400">
               <span>Cash: {formatINR(accounts.cash || 0)}</span>
               <span>Bank: {formatINR(accounts.bank || 0)}</span>
+              <span>UPI: {formatINR(accounts.upi || 0)}</span>
             </div>
           </div>
         </div>
@@ -221,6 +235,63 @@ const Dashboard: React.FC = () => {
           <div className="text-xl font-bold text-indigo-700 mt-2">{formatINR(data.monthlySalaryLiability)}</div>
           <p className="text-[11px] text-slate-400 mt-1">{data.activeStaffCount} active employees</p>
         </div>
+      </div>
+
+      {/* QUICK COMMITMENTS & ALERTS STRIP */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Link
+          to="/daily-savings"
+          className="bg-gradient-to-r from-emerald-50 to-teal-50 p-4 rounded-2xl border border-emerald-200/80 flex items-center justify-between hover:shadow-sm transition-all"
+        >
+          <div className="flex items-center space-x-3">
+            <div className="p-2.5 bg-emerald-600 text-white rounded-xl">
+              <PiggyBank className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-xs font-bold text-emerald-950 block">Daily Future Savings</span>
+              <span className="text-[11px] text-emerald-700">Track ₹3,000/day savings calendar</span>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-emerald-700" />
+        </Link>
+
+        <Link
+          to="/insurance"
+          className="bg-white p-4 rounded-2xl border border-slate-200/80 flex items-center justify-between hover:shadow-sm transition-all"
+        >
+          <div className="flex items-center space-x-3">
+            <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl">
+              <Shield className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-xs font-bold text-slate-800 block">
+                {(data as any).activeInsuranceCount ?? 0} Active Policies
+              </span>
+              <span className="text-[11px] text-slate-500">Manage renewals & premiums</span>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400" />
+        </Link>
+
+        <Link
+          to="/reminders"
+          className="bg-white p-4 rounded-2xl border border-slate-200/80 flex items-center justify-between hover:shadow-sm transition-all"
+        >
+          <div className="flex items-center space-x-3">
+            <div className="p-2.5 bg-amber-50 text-amber-600 rounded-xl">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-xs font-bold text-slate-800 block">
+                {((data as any).pendingReminders || []).length} Upcoming Reminders
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {(data as any).activeChitsCount ?? 0} Active chit funds
+              </span>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400" />
+        </Link>
       </div>
 
       {/* CHARTS SECTION */}

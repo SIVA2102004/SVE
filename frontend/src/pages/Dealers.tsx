@@ -250,8 +250,8 @@ const Dealers: React.FC = () => {
     try {
       const formData = new FormData();
       formData.append('amountRupees', payAmount);
-      formData.append('paymentAccountId', selectedAcc);
-      formData.append('paymentMode', payMode);
+      formData.append('paymentMethodAccountId', selectedAcc);
+      formData.append('paymentMethod', payMode);
       formData.append('paymentDate', payDate);
       formData.append('notes', notes);
       if (payFile) {
@@ -768,7 +768,7 @@ const Dealers: React.FC = () => {
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} (Balance: {formatINR(acc.balance)})
+                      {acc.name} (Balance: {formatINR(acc.currentBalance ?? acc.balance ?? 0)})
                     </option>
                   ))}
                 </select>

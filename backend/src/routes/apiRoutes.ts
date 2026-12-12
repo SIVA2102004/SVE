@@ -37,7 +37,7 @@ import {
   voidTransaction,
   deleteTransaction,
 } from '../controllers/transactionController.js';
-import { getLoans, createLoan, payEmiInstallment } from '../controllers/loanController.js';
+import { getLoans, createLoan, payEmiInstallment, deleteLoan } from '../controllers/loanController.js';
 import { getStaff, createStaff, updateStaff, deleteStaff, markAttendance, calculateAndPaySalary, payAdvanceSalary, getStaffAdvanceLogs, runAutoAttendanceCheck } from '../controllers/staffController.js';
 import {
   getChitSchemes,
@@ -58,14 +58,17 @@ import {
   createInsurancePolicy,
   updateInsurancePolicy,
   deleteInsurancePolicy,
+  payInsurancePremium,
   getPersonalIncomes,
   createPersonalIncome,
+  deletePersonalIncome,
   getReminders,
   createReminder,
   completeReminder,
   deleteReminder,
   uploadReceipt,
   getReceipts,
+  deleteReceipt,
   getAuditLogs,
   getShopSettings,
   updateShopSettings,
@@ -152,6 +155,7 @@ router.delete('/transactions/:id', requireRoles('OWNER'), deleteTransaction as a
 router.get('/loans', getLoans as any);
 router.post('/loans', requireRoles('OWNER', 'MANAGER'), createLoan as any);
 router.post('/loans/installments/:installmentId/pay', payEmiInstallment as any);
+router.delete('/loans/:loanId', requireRoles('OWNER', 'MANAGER'), deleteLoan as any);
 
 // 6. Staff, Attendance & Salaries
 router.get('/staff', getStaff as any);
@@ -176,6 +180,7 @@ router.post('/insurance', requireRoles('OWNER', 'MANAGER'), createInsurancePolic
 router.put('/insurance/:id', requireRoles('OWNER', 'MANAGER'), updateInsurancePolicy as any);
 router.patch('/insurance/:id', requireRoles('OWNER', 'MANAGER'), updateInsurancePolicy as any);
 router.delete('/insurance/:id', requireRoles('OWNER', 'MANAGER'), deleteInsurancePolicy as any);
+router.post('/insurance/:id/pay', requireRoles('OWNER', 'MANAGER'), payInsurancePremium as any);
 router.get('/reminders', getReminders as any);
 router.post('/reminders', createReminder as any);
 router.patch('/reminders/:id/complete', completeReminder as any);
@@ -195,12 +200,15 @@ router.put('/chits/installments/:installmentId', requireRoles('OWNER', 'MANAGER'
 router.delete('/chits/installments/:installmentId/payment', requireRoles('OWNER', 'MANAGER'), revertChitPayment as any);
 router.get('/personal-income', getPersonalIncomes as any);
 router.post('/personal-income', createPersonalIncome as any);
+router.delete('/personal-income/:id', requireRoles('OWNER', 'MANAGER'), deletePersonalIncome as any);
 
 // 9. Receipts & Documents
 router.post('/documents/upload', uploadMiddleware.single('file'), uploadReceipt as any);
 router.get('/documents', getReceipts as any);
+router.delete('/documents/:id', requireRoles('OWNER', 'MANAGER'), deleteReceipt as any);
 router.post('/receipts/upload', uploadMiddleware.single('file'), uploadReceipt as any);
 router.get('/receipts', getReceipts as any);
+router.delete('/receipts/:id', requireRoles('OWNER', 'MANAGER'), deleteReceipt as any);
 
 // 9. Reports
 router.get('/reports/cash-flow', getCashFlowReport as any);

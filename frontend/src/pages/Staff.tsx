@@ -302,7 +302,7 @@ const StaffPage: React.FC = () => {
         month,
         paidLeaves: parseFloat(salaryPaidLeaves) || 0,
         amountRupees: salaryCalc.payableRupees,
-        paymentAccountId: selectedAcc,
+        paymentMethodAccountId: selectedAcc,
         presentDays: salaryCalc.presentDays,
         absentDays: salaryCalc.absentDays,
         bonusRupees: 0,
@@ -865,7 +865,7 @@ const StaffPage: React.FC = () => {
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} (Balance: {formatINR(acc.balance)})
+                      {acc.name} (Balance: {formatINR(acc.currentBalance ?? acc.balance ?? 0)})
                     </option>
                   ))}
                 </select>

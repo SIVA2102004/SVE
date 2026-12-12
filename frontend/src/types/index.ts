@@ -145,30 +145,39 @@ export interface Attendance {
 
 export interface Loan {
   id: string;
-  bankName: string;
-  loanType: string;
+  loanName?: string;
+  lender?: string;
+  bankName?: string;
+  loanType?: string;
   accountNo?: string;
+  accountNumberMasked?: string;
   principalAmount: number;
+  remainingAmount?: number;
   interestRate: number;
   tenureMonths: number;
   emiAmount: number;
   startDate: string;
-  endDate: string;
-  dueDayOfMonth: number;
-  totalPaid: number;
+  endDate?: string;
+  nextEmiDate?: string;
+  dueDayOfMonth?: number;
+  totalPaid?: number;
   status: 'ACTIVE' | 'CLOSED';
+  notes?: string;
   installments?: LoanInstallment[];
 }
 
 export interface LoanInstallment {
   id: string;
   loanId: string;
-  installmentNo: number;
+  installmentNumber?: number;
+  installmentNo?: number;
   dueDate: string;
   emiAmount: number;
   principalComponent: number;
   interestComponent: number;
+  remainingPrincipal?: number;
   paidAmount: number;
+  paidDate?: string;
   status: 'PENDING' | 'PAID' | 'OVERDUE';
 }
 

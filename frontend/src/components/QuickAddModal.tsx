@@ -71,8 +71,8 @@ const QuickAddModal: React.FC<QuickAddModalProps> = ({ onClose }) => {
         }
         await api.post(`/customers/${selectedCustomer}/payment`, {
           amountRupees: val,
-          paymentAccountId: selectedAccount,
-          paymentMode,
+          paymentMethodAccountId: selectedAccount,
+          paymentMethod: paymentMode,
           notes: description || 'Customer payment received via Quick Add',
         });
         setSuccess('Customer payment recorded successfully!');
@@ -105,15 +105,17 @@ const QuickAddModal: React.FC<QuickAddModalProps> = ({ onClose }) => {
         }
         await api.post(`/dealers/${selectedDealer}/payment`, {
           amountRupees: val,
-          paymentAccountId: selectedAccount,
-          paymentMode,
+          paymentMethodAccountId: selectedAccount,
+          paymentMethod: paymentMode,
           notes: description || 'Dealer bill paid via Quick Add',
         });
         setSuccess('Dealer payment recorded successfully!');
       } else if (activeTab === 'EXPENSE') {
         await api.post('/transactions/expense', {
+          name: description || category || 'Shop Expense',
           amountRupees: val,
-          paymentAccountId: selectedAccount,
+          paymentMethodAccountId: selectedAccount,
+          paymentMethod: paymentMode || 'CASH',
           category: category || 'Shop Expense',
           description: description || 'Direct shop expense',
         });

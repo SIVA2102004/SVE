@@ -65,8 +65,20 @@ export const getTransactions = async (req: AuthRequest, res: Response) => {
 
 export const createManualIncome = async (req: AuthRequest, res: Response) => {
   try {
-    const { category, amountRupees, date, paymentMethod = 'CASH', paymentMethodAccountId, source, description } =
-      req.body;
+    const {
+      category,
+      amountRupees,
+      date,
+      paymentMethod,
+      paymentMode,
+      paymentMethodAccountId,
+      paymentAccountId,
+      source,
+      description,
+      scope = 'BUSINESS',
+    } = req.body;
+    const resolvedMethod = paymentMethod || paymentMode || 'CASH';
+    const resolvedAccountId = paymentMethodAccountId || paymentAccountId || null;
 
     const amountPaise = rupeesToPaise(amountRupees);
     if (amountPaise <= 0) {
@@ -76,12 +88,13 @@ export const createManualIncome = async (req: AuthRequest, res: Response) => {
     const transaction = await prisma.$transaction(async (tx) => {
       const newTx = await tx.transaction.create({
         data: {
+          scope,
           type: 'INCOME',
           category: category || 'Cash Sales',
           amount: amountPaise,
           date: date ? new Date(date) : new Date(),
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           source: source || 'Direct Sale',
           destination: 'Shop Register',
           description: description || 'Direct counter cash/sales income',
@@ -89,9 +102,9 @@ export const createManualIncome = async (req: AuthRequest, res: Response) => {
         },
       });
 
-      if (paymentMethodAccountId) {
+      if (resolvedAccountId) {
         await tx.paymentMethodAccount.update({
-          where: { id: paymentMethodAccountId },
+          where: { id: resolvedAccountId },
           data: { currentBalance: { increment: amountPaise } },
         });
       }
@@ -104,7 +117,7 @@ export const createManualIncome = async (req: AuthRequest, res: Response) => {
           entityType: 'TRANSACTION',
           entityId: newTx.id,
           amount: amountPaise,
-          details: JSON.stringify({ type: 'INCOME', category, description }),
+          details: JSON.stringify({ type: 'INCOME', category, description, paymentMethod: resolvedMethod }),
         },
       });
 
@@ -125,13 +138,19 @@ export const createExpense = async (req: AuthRequest, res: Response) => {
       category,
       amountRupees,
       date,
-      paymentMethod = 'CASH',
+      paymentMethod,
+      paymentMode,
       paymentMethodAccountId,
+      paymentAccountId,
       paidTo,
       description,
+      scope = 'BUSINESS',
       isRecurring = false,
       dueDate,
     } = req.body;
+    const resolvedMethod = paymentMethod || paymentMode || 'CASH';
+    const resolvedAccountId = paymentMethodAccountId || paymentAccountId || null;
+    const expenseName = name || description || category || 'Shop Expense';
 
     const amountPaise = rupeesToPaise(amountRupees);
     if (amountPaise <= 0) {
@@ -141,11 +160,12 @@ export const createExpense = async (req: AuthRequest, res: Response) => {
     const result = await prisma.$transaction(async (tx) => {
       const expense = await tx.expense.create({
         data: {
-          name,
+          name: expenseName,
+          scope,
           category: category || 'Shop Rent',
           amount: amountPaise,
           date: date ? new Date(date) : new Date(),
-          paymentMethod,
+          paymentMethod: resolvedMethod,
           paidTo: paidTo || null,
           description: description || null,
           isRecurring: Boolean(isRecurring),
@@ -155,23 +175,24 @@ export const createExpense = async (req: AuthRequest, res: Response) => {
 
       const transaction = await tx.transaction.create({
         data: {
+          scope,
           type: 'EXPENSE',
           category: category || 'General Expense',
           amount: amountPaise,
           date: date ? new Date(date) : new Date(),
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           source: 'Shop Account',
-          destination: paidTo || name,
-          description: description || `Expense: ${name}`,
+          destination: paidTo || expenseName,
+          description: description || `Expense: ${expenseName}`,
           expenseId: expense.id,
           createdById: req.user!.id,
         },
       });
 
-      if (paymentMethodAccountId) {
+      if (resolvedAccountId) {
         await tx.paymentMethodAccount.update({
-          where: { id: paymentMethodAccountId },
+          where: { id: resolvedAccountId },
           data: { currentBalance: { decrement: amountPaise } },
         });
       }
@@ -184,7 +205,7 @@ export const createExpense = async (req: AuthRequest, res: Response) => {
           entityType: 'EXPENSE',
           entityId: expense.id,
           amount: amountPaise,
-          details: JSON.stringify({ name, category, paymentMethod }),
+          details: JSON.stringify({ name: expenseName, category, paymentMethod: resolvedMethod }),
         },
       });
 
@@ -219,7 +240,11 @@ export const voidTransaction = async (req: AuthRequest, res: Response) => {
 
       // 1. Reverse account balance effect
       if (existing.paymentMethodAccountId) {
-        if (existing.type === 'INCOME' || existing.type === 'RECEIVABLE_PAYMENT') {
+        if (
+          existing.type === 'INCOME' ||
+          existing.type === 'RECEIVABLE_PAYMENT' ||
+          existing.type === 'CHIT_PAYOUT'
+        ) {
           await tx.paymentMethodAccount.update({
             where: { id: existing.paymentMethodAccountId },
             data: { currentBalance: { decrement: existing.amount } },
@@ -338,7 +363,11 @@ export const deleteTransaction = async (req: AuthRequest, res: Response) => {
       // If transaction was not voided, reverse account and party balances
       if (tx.status !== 'VOID') {
         if (tx.paymentMethodAccountId) {
-          if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT') {
+          if (
+            tx.type === 'INCOME' ||
+            tx.type === 'RECEIVABLE_PAYMENT' ||
+            tx.type === 'CHIT_PAYOUT'
+          ) {
             await prismaTx.paymentMethodAccount.update({
               where: { id: tx.paymentMethodAccountId },
               data: { currentBalance: { decrement: tx.amount } },

@@ -21,6 +21,8 @@ const MoneyFlow: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [voidModalTx, setVoidModalTx] = useState<Transaction | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [voidLoading, setVoidLoading] = useState(false);
@@ -36,7 +38,10 @@ const MoneyFlow: React.FC = () => {
       const normalized = list.map((tx: any) => ({
         ...tx,
         transactionNo: tx.reference || `TXN-${tx.id.slice(-6)}`,
-        direction: tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT' ? 'IN' : 'OUT',
+        direction:
+          tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT' || tx.type === 'CHIT_PAYOUT'
+            ? 'IN'
+            : 'OUT',
         partyName: tx.source || tx.destination,
         paymentAccount: tx.paymentMethodAccount,
         isVoid: tx.status === 'VOID' || !!tx.voidReason,
@@ -94,11 +99,13 @@ const MoneyFlow: React.FC = () => {
   };
 
   const filtered = transactions.filter((tx) => {
+    const q = search.toLowerCase();
     const matchesSearch =
-      tx.transactionNo.toLowerCase().includes(search.toLowerCase()) ||
-      tx.description.toLowerCase().includes(search.toLowerCase()) ||
-      (tx.partyName && tx.partyName.toLowerCase().includes(search.toLowerCase())) ||
-      tx.category.toLowerCase().includes(search.toLowerCase());
+      !q ||
+      tx.transactionNo.toLowerCase().includes(q) ||
+      (tx.description || '').toLowerCase().includes(q) ||
+      (tx.partyName && tx.partyName.toLowerCase().includes(q)) ||
+      (tx.category || '').toLowerCase().includes(q);
 
     const matchesType =
       typeFilter === 'ALL'
@@ -109,8 +116,19 @@ const MoneyFlow: React.FC = () => {
         ? tx.direction === 'OUT'
         : tx.type === typeFilter;
 
-    return matchesSearch && matchesType;
+    let matchesDate = true;
+    if (startDate || endDate) {
+      const txDay = new Date(tx.createdAt).toISOString().split('T')[0];
+      if (startDate && txDay < startDate) matchesDate = false;
+      if (endDate && txDay > endDate) matchesDate = false;
+    }
+
+    return matchesSearch && matchesType && matchesDate;
   });
+
+  const filteredInTotal = filtered.reduce((sum, tx) => (!tx.isVoid && tx.direction === 'IN' ? sum + tx.amount : sum), 0);
+  const filteredOutTotal = filtered.reduce((sum, tx) => (!tx.isVoid && tx.direction === 'OUT' ? sum + tx.amount : sum), 0);
+  const filteredNetTotal = filteredInTotal - filteredOutTotal;
 
   const exportTransactionsCSV = () => {
     if (filtered.length === 0) {
@@ -168,7 +186,7 @@ const MoneyFlow: React.FC = () => {
       </div>
 
       {/* Filters & Search */}
-      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+      <div className="flex flex-col lg:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
         <div className="relative flex-1">
           <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
           <input
@@ -179,8 +197,23 @@ const MoneyFlow: React.FC = () => {
             className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
-        <div className="flex items-center space-x-2">
-          <Filter className="w-4 h-4 text-slate-400" />
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            title="From Date"
+            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+          />
+          <span className="text-xs text-slate-400">to</span>
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            title="To Date"
+            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+          />
+          <Filter className="w-4 h-4 text-slate-400 ml-1" />
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
@@ -189,12 +222,42 @@ const MoneyFlow: React.FC = () => {
             <option value="ALL">All Flows</option>
             <option value="IN">Money In (+)</option>
             <option value="OUT">Money Out (-)</option>
-            <option value="CUSTOMER_PAYMENT">Customer Payments</option>
-            <option value="DEALER_PAYMENT">Dealer Payments</option>
+            <option value="INCOME">Cash / Direct Income</option>
+            <option value="RECEIVABLE_PAYMENT">Customer Payments</option>
+            <option value="PAYABLE_PAYMENT">Dealer Payments</option>
             <option value="EXPENSE">Direct Expenses</option>
             <option value="SALARY">Salaries</option>
-            <option value="LOAN_EMI">Loan EMIs</option>
+            <option value="EMI">Loan EMIs</option>
+            <option value="INSURANCE">Insurance Premiums</option>
+            <option value="CHIT_CONTRIBUTION">Chit Payments</option>
+            <option value="CHIT_PAYOUT">Chit Payouts Received</option>
           </select>
+        </div>
+      </div>
+
+      {/* Live Filtered Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400">Filtered Money In</span>
+            <p className="text-lg font-black text-emerald-600 mt-0.5">+{formatINR(filteredInTotal)}</p>
+          </div>
+          <ArrowDownLeft className="w-5 h-5 text-emerald-500" />
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-rose-200/80 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400">Filtered Money Out</span>
+            <p className="text-lg font-black text-rose-600 mt-0.5">-{formatINR(filteredOutTotal)}</p>
+          </div>
+          <ArrowUpRight className="w-5 h-5 text-rose-500" />
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400">Net Filtered Flow ({filtered.length} txns)</span>
+            <p className={`text-lg font-black mt-0.5 ${filteredNetTotal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+              {formatINR(filteredNetTotal)}
+            </p>
+          </div>
         </div>
       </div>
 

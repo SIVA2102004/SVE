@@ -334,9 +334,13 @@ export const calculateAndPaySalary = async (req: AuthRequest, res: Response) => 
       advanceRupees = 0,
       bonusRupees = 0,
       deductionRupees = 0,
-      paymentMethod = 'CASH',
+      paymentMethod,
+      paymentMode,
       paymentMethodAccountId,
+      paymentAccountId,
     } = req.method === 'GET' ? req.query : req.body;
+    const resolvedMethod = String(paymentMethod || paymentMode || 'CASH');
+    const resolvedAccountId = (paymentMethodAccountId || paymentAccountId || null) as string | null;
 
     const staffId = (req.params.staffId || bodyStaffId) as string;
 
@@ -484,7 +488,7 @@ export const calculateAndPaySalary = async (req: AuthRequest, res: Response) => 
           paidAmount: finalSalaryPaise,
           pendingAmount: 0,
           status: 'PAID',
-          paymentMethod,
+          paymentMethod: resolvedMethod,
           paidDate: new Date(),
         },
         create: {
@@ -500,7 +504,7 @@ export const calculateAndPaySalary = async (req: AuthRequest, res: Response) => 
           paidAmount: finalSalaryPaise,
           pendingAmount: 0,
           status: 'PAID',
-          paymentMethod,
+          paymentMethod: resolvedMethod,
           paidDate: new Date(),
         },
       });
@@ -511,8 +515,8 @@ export const calculateAndPaySalary = async (req: AuthRequest, res: Response) => 
           type: 'SALARY',
           category: 'Staff Salary',
           amount: finalSalaryPaise,
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           source: 'Shop Account',
           destination: staff.name,
           description: `Salary paid to ${staff.name} for ${m}/${y} (Net: ₹${payableRupees})`,
@@ -521,9 +525,9 @@ export const calculateAndPaySalary = async (req: AuthRequest, res: Response) => 
         },
       });
 
-      if (paymentMethodAccountId && finalSalaryPaise > 0) {
+      if (resolvedAccountId && finalSalaryPaise > 0) {
         await tx.paymentMethodAccount.update({
-          where: { id: paymentMethodAccountId },
+          where: { id: resolvedAccountId },
           data: { currentBalance: { decrement: finalSalaryPaise } },
         });
       }
@@ -568,10 +572,14 @@ export const payAdvanceSalary = async (req: AuthRequest, res: Response) => {
       staffId,
       amountRupees,
       date,
-      paymentMethod = 'CASH',
+      paymentMethod,
+      paymentMode,
       paymentMethodAccountId,
+      paymentAccountId,
       notes,
     } = req.body;
+    const resolvedMethod = paymentMethod || paymentMode || 'CASH';
+    const resolvedAccountId = paymentMethodAccountId || paymentAccountId || null;
 
     if (!staffId || !amountRupees || parseFloat(amountRupees) <= 0) {
       return res.status(400).json({ success: false, message: 'Staff ID and valid advance amount are required.' });
@@ -612,7 +620,7 @@ export const payAdvanceSalary = async (req: AuthRequest, res: Response) => {
           paidAmount: 0,
           pendingAmount: Math.max(0, staff.monthlySalary - amountPaise),
           status: 'PARTIAL',
-          paymentMethod,
+          paymentMethod: resolvedMethod,
         },
       });
 
@@ -623,8 +631,8 @@ export const payAdvanceSalary = async (req: AuthRequest, res: Response) => {
           category: 'Staff Advance',
           amount: amountPaise,
           date: advanceDate,
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           source: 'Shop Account',
           destination: staff.name,
           description: notes || `Salary advance of Rs.${parseFloat(amountRupees)} paid to ${staff.name}`,
@@ -639,16 +647,16 @@ export const payAdvanceSalary = async (req: AuthRequest, res: Response) => {
           category: 'Staff Salary',
           amount: amountPaise,
           date: advanceDate,
-          paymentMethod,
+          paymentMethod: resolvedMethod,
           paidTo: staff.name,
           description: notes || `Advance payment for ${m}/${y}`,
         },
       });
 
       // Deduct from account balance if account is specified
-      if (paymentMethodAccountId) {
+      if (resolvedAccountId) {
         await tx.paymentMethodAccount.update({
-          where: { id: paymentMethodAccountId },
+          where: { id: resolvedAccountId },
           data: { currentBalance: { decrement: amountPaise } },
         });
       }
@@ -666,7 +674,7 @@ export const payAdvanceSalary = async (req: AuthRequest, res: Response) => {
             staff: staff.name,
             amountRupees,
             date: advanceDate,
-            paymentMethod,
+            paymentMethod: resolvedMethod,
             reason: notes || 'Salary Advance',
             notes: notes || '',
           }),

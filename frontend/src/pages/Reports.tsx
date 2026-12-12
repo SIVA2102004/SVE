@@ -10,13 +10,14 @@ const Reports: React.FC = () => {
   const [pnlData, setPnlData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'CASH_FLOW' | 'PNL'>('CASH_FLOW');
+  const [selectedYear, setSelectedYear] = useState(String(new Date().getFullYear()));
 
-  const fetchReports = async () => {
+  const fetchReports = async (year = selectedYear) => {
     try {
       setLoading(true);
       const [cfRes, pnlRes] = await Promise.all([
-        api.get('/reports/cash-flow'),
-        api.get('/reports/profit-loss'),
+        api.get(`/reports/cash-flow?year=${year}`),
+        api.get(`/reports/profit-loss?year=${year}`),
       ]);
       setCashFlowData(cfRes.data);
       setPnlData(pnlRes.data);
@@ -28,8 +29,8 @@ const Reports: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchReports();
-  }, []);
+    fetchReports(selectedYear);
+  }, [selectedYear]);
 
   const exportCashFlowPDF = () => {
     if (!cashFlowData || !cashFlowData.summary) return;
@@ -58,17 +59,43 @@ const Reports: React.FC = () => {
       headStyles: { fillColor: [15, 23, 42] },
     });
 
-    doc.save(`Cash_Flow_${pStart}.pdf`);
+    const monthlyRows = cashFlowData?.report?.monthlySummary || [];
+    if (monthlyRows.length > 0) {
+      autoTable(doc, {
+        startY: (doc as any).lastAutoTable.finalY + 10,
+        head: [['Month', 'Opening', 'Inflow (+)', 'Outflow (-)', 'Net Flow', 'Closing']],
+        body: monthlyRows.map((m: any) => [
+          m.month,
+          formatINR(m.opening),
+          formatINR(m.income),
+          formatINR(m.expense),
+          formatINR(m.net),
+          formatINR(m.closing),
+        ]),
+        theme: 'striped',
+        headStyles: { fillColor: [15, 23, 42] },
+      });
+    }
+
+    doc.save(`Cash_Flow_${selectedYear}.pdf`);
   };
 
   const exportCSV = () => {
     if (!cashFlowData || !cashFlowData.summary) return;
-    let csv = 'Metric,Amount (INR)\n';
+    let csv = `SVE Financial Report (${selectedYear})\nMetric,Amount (INR)\n`;
     csv += `Opening Balance,${(cashFlowData.summary.openingBalance || 0) / 100}\n`;
     csv += `Total Inflow,${(cashFlowData.summary.totalInflow || 0) / 100}\n`;
     csv += `Total Outflow,${(cashFlowData.summary.totalOutflow || 0) / 100}\n`;
     csv += `Net Flow,${(cashFlowData.summary.netCashFlow || 0) / 100}\n`;
-    csv += `Closing Balance,${(cashFlowData.summary.closingBalance || 0) / 100}\n`;
+    csv += `Closing Balance,${(cashFlowData.summary.closingBalance || 0) / 100}\n\n`;
+
+    const monthlyRows = cashFlowData?.report?.monthlySummary || [];
+    if (monthlyRows.length > 0) {
+      csv += 'Month,Opening (INR),Inflow (INR),Outflow (INR),Net (INR),Closing (INR)\n';
+      monthlyRows.forEach((m: any) => {
+        csv += `${m.month},${m.opening / 100},${m.income / 100},${m.expense / 100},${m.net / 100},${m.closing / 100}\n`;
+      });
+    }
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -90,7 +117,18 @@ const Reports: React.FC = () => {
             Cash flow reconciliation, profit and loss breakdown, PDF & CSV export
           </p>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(e.target.value)}
+            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+          >
+            {[2025, 2026, 2027, 2028].map((yr) => (
+              <option key={yr} value={String(yr)}>
+                FY {yr}
+              </option>
+            ))}
+          </select>
           <button
             onClick={exportCSV}
             className="flex items-center space-x-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors"
@@ -186,6 +224,50 @@ const Reports: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Month-by-Month Breakdown Table */}
+          {Array.isArray(cashFlowData?.report?.monthlySummary) && (
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="font-bold text-slate-800 text-base">
+                  Monthly Cash Flow Breakdown ({selectedYear})
+                </h3>
+                <span className="text-xs text-slate-400">Jan – Dec</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold tracking-wider">
+                      <th className="py-3 px-4">Month</th>
+                      <th className="py-3 px-4 text-right">Opening</th>
+                      <th className="py-3 px-4 text-right">Inflow (+)</th>
+                      <th className="py-3 px-4 text-right">Outflow (-)</th>
+                      <th className="py-3 px-4 text-right">Net Flow</th>
+                      <th className="py-3 px-4 text-right">Closing</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {cashFlowData.report.monthlySummary.map((m: any) => (
+                      <tr key={m.month} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-bold text-slate-800">{m.month}</td>
+                        <td className="py-2.5 px-4 text-right text-slate-600">{formatINR(m.opening)}</td>
+                        <td className="py-2.5 px-4 text-right font-bold text-emerald-600">{formatINR(m.income)}</td>
+                        <td className="py-2.5 px-4 text-right font-bold text-rose-600">{formatINR(m.expense)}</td>
+                        <td
+                          className={`py-2.5 px-4 text-right font-bold ${
+                            m.net >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatINR(m.net)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-extrabold text-slate-800">{formatINR(m.closing)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       ) : activeTab === 'PNL' && pnlData ? (
         <div className="space-y-6">

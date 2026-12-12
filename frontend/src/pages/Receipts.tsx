@@ -17,6 +17,7 @@ const Receipts: React.FC = () => {
   const [receipts, setReceipts] = useState<DocumentReceipt[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('ALL');
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Bill');
   const [file, setFile] = useState<File | null>(null);
@@ -69,11 +70,27 @@ const Receipts: React.FC = () => {
     }
   };
 
-  const filtered = receipts.filter(
-    (r) =>
-      r.title.toLowerCase().includes(search.toLowerCase()) ||
-      r.category.toLowerCase().includes(search.toLowerCase())
-  );
+  const handleDeleteReceipt = async (r: DocumentReceipt) => {
+    if (!window.confirm(`Remove "${r.title}" from the document vault?`)) return;
+    try {
+      await api.delete(`/documents/${r.id}`);
+      await fetchReceipts();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to delete document');
+    }
+  };
+
+  const uniqueCategories = Array.from(new Set(receipts.map((r) => r.category).filter(Boolean)));
+
+  const filtered = receipts.filter((r) => {
+    const catOk = catFilter === 'ALL' || r.category === catFilter;
+    const q = search.toLowerCase();
+    const searchOk =
+      !q ||
+      r.title.toLowerCase().includes(q) ||
+      r.category.toLowerCase().includes(q);
+    return catOk && searchOk;
+  });
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -138,6 +155,32 @@ const Receipts: React.FC = () => {
         </form>
       </div>
 
+      {/* Search & Category Filter Bar */}
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search receipts, bills, warranties by title..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+          />
+        </div>
+        <select
+          value={catFilter}
+          onChange={(e) => setCatFilter(e.target.value)}
+          className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        >
+          <option value="ALL">All Categories ({receipts.length})</option>
+          {uniqueCategories.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Receipts Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {loading ? (
@@ -150,7 +193,13 @@ const Receipts: React.FC = () => {
             No documents stored yet.
           </div>
         ) : (
-          filtered.map((r) => (
+          filtered.map((r) => {
+            const resolvedUrl =
+              r.filePath?.startsWith('http://') || r.filePath?.startsWith('https://')
+                ? r.filePath
+                : `https://sve-filx.onrender.com${r.filePath}`;
+            const isImg = r.fileType.includes('image') || /\.(jpg|jpeg|png|webp|gif)$/i.test(resolvedUrl);
+            return (
             <div
               key={r.id}
               className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow"
@@ -162,24 +211,27 @@ const Receipts: React.FC = () => {
                   </span>
                   <span className="text-[10px] text-slate-400">{formatDate(r.createdAt)}</span>
                 </div>
-                <div className="h-24 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-center my-2">
-                  {r.fileType.includes('image') ? (
-                    <ImageIcon className="w-10 h-10 text-brand-400" />
+                <div className="h-28 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-center my-2 overflow-hidden">
+                  {isImg ? (
+                    <img
+                      src={resolvedUrl}
+                      alt={r.title}
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                    />
                   ) : (
                     <FileText className="w-10 h-10 text-emerald-400" />
                   )}
                 </div>
-                <h4 className="font-bold text-slate-800 text-xs truncate mt-2">{r.title}</h4>
+                <h4 className="font-bold text-slate-800 text-xs truncate mt-2" title={r.title}>{r.title}</h4>
                 <p className="text-[10px] text-slate-400">{(r.fileSize / 1024).toFixed(1)} KB</p>
               </div>
 
               <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between">
                 <a
-                  href={
-                    r.filePath?.startsWith('http://') || r.filePath?.startsWith('https://')
-                      ? r.filePath
-                      : `https://sve-filx.onrender.com${r.filePath}`
-                  }
+                  href={resolvedUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="text-xs text-brand-600 font-bold hover:underline flex items-center space-x-1"
@@ -187,9 +239,17 @@ const Receipts: React.FC = () => {
                   <span>View Proof</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
+                <button
+                  onClick={() => handleDeleteReceipt(r)}
+                  title="Delete Document"
+                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

@@ -10,8 +10,12 @@ export const getPaymentAccounts = async (_req: AuthRequest, res: Response) => {
       where: { isActive: true },
       orderBy: { name: 'asc' },
     });
-    // Return both formats for complete backward & forward compatibility
-    res.json(accounts);
+    // Include `balance` alias alongside `currentBalance` for complete compatibility
+    const normalized = accounts.map((acc) => ({
+      ...acc,
+      balance: acc.currentBalance,
+    }));
+    res.json(normalized);
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -293,6 +297,140 @@ export const deleteInsurancePolicy = async (req: AuthRequest, res: Response) => 
   }
 };
 
+export const payInsurancePremium = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const {
+      amountRupees,
+      paymentMethod,
+      paymentMode,
+      paymentMethodAccountId,
+      paymentAccountId,
+      paidDate,
+      advanceCycle = true,
+    } = req.body;
+
+    const resolvedMethod = paymentMethod || paymentMode || 'BANK';
+    const resolvedAccountId = paymentMethodAccountId || paymentAccountId || null;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const policy = await tx.insurancePolicy.findUnique({ where: { id } });
+      if (!policy) throw new Error('Insurance policy not found');
+
+      const amountPaise =
+        amountRupees !== undefined && amountRupees !== null
+          ? rupeesToPaise(amountRupees)
+          : policy.premiumAmount;
+
+      if (amountPaise <= 0) throw new Error('Premium amount must be greater than zero');
+
+      const txDate = paidDate ? new Date(paidDate) : new Date();
+
+      const expense = await tx.expense.create({
+        data: {
+          name: `Premium: ${policy.policyName} (${policy.company})`,
+          scope: policy.scope,
+          category: 'Insurance',
+          amount: amountPaise,
+          date: txDate,
+          paymentMethod: resolvedMethod,
+          paidTo: policy.company,
+          description: `Policy #${policy.policyNumber} premium renewal`,
+        },
+      });
+
+      const transaction = await tx.transaction.create({
+        data: {
+          scope: policy.scope,
+          type: 'INSURANCE',
+          category: 'Insurance Premium',
+          amount: amountPaise,
+          date: txDate,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
+          source: 'Shop Account',
+          destination: policy.company,
+          reference: policy.policyNumber,
+          description: `Insurance premium: ${policy.policyName} (#${policy.policyNumber})`,
+          expenseId: expense.id,
+          createdById: req.user!.id,
+        },
+      });
+
+      if (resolvedAccountId) {
+        await tx.paymentMethodAccount.update({
+          where: { id: resolvedAccountId },
+          data: { currentBalance: { decrement: amountPaise } },
+        });
+      }
+
+      // Advance next renewal date based on frequency unless SINGLE
+      let updatedPolicy = policy;
+      if (advanceCycle && policy.frequency !== 'SINGLE') {
+        const nextDue = new Date(policy.expiryDate);
+        if (policy.frequency === 'MONTHLY') nextDue.setMonth(nextDue.getMonth() + 1);
+        else if (policy.frequency === 'TWO_MONTHS') nextDue.setMonth(nextDue.getMonth() + 2);
+        else if (policy.frequency === 'QUARTERLY') nextDue.setMonth(nextDue.getMonth() + 3);
+        else if (policy.frequency === 'HALF_YEARLY') nextDue.setMonth(nextDue.getMonth() + 6);
+        else nextDue.setFullYear(nextDue.getFullYear() + 1);
+
+        updatedPolicy = await tx.insurancePolicy.update({
+          where: { id },
+          data: {
+            expiryDate: nextDue,
+            nextPaymentDate: nextDue,
+            status: 'ACTIVE',
+          },
+        });
+
+        await tx.reminder.updateMany({
+          where: { referenceId: id, type: 'INSURANCE_EXPIRY' },
+          data: {
+            dueDate: nextDue,
+            isCompleted: false,
+          },
+        });
+      } else if (policy.frequency === 'SINGLE') {
+        updatedPolicy = await tx.insurancePolicy.update({
+          where: { id },
+          data: { status: 'PAID' },
+        });
+        await tx.reminder.updateMany({
+          where: { referenceId: id, type: 'INSURANCE_EXPIRY' },
+          data: { isCompleted: true },
+        });
+      }
+
+      if (req.user) {
+        await tx.auditLog.create({
+          data: {
+            userId: req.user.id,
+            userEmail: req.user.email,
+            action: 'INSURANCE_PREMIUM_PAID',
+            entityType: 'INSURANCE',
+            entityId: policy.id,
+            amount: amountPaise,
+            transactionId: transaction.id,
+            details: JSON.stringify({
+              policyName: policy.policyName,
+              policyNumber: policy.policyNumber,
+              paymentMethod: resolvedMethod,
+              nextDueDate: updatedPolicy.expiryDate,
+            }),
+          },
+        });
+      }
+
+      return { policy: updatedPolicy, transaction };
+    });
+
+    broadcastEvent('insurance_updated', result.policy);
+    res.json({ success: true, message: 'Insurance premium paid & renewal date updated', data: result });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
 export const getReminders = async (req: AuthRequest, res: Response) => {
   try {
     const reminders = await prisma.reminder.findMany({
@@ -394,6 +532,20 @@ export const getReceipts = async (req: AuthRequest, res: Response) => {
     res.json({ success: true, receipts });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteReceipt = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const existing = await prisma.documentReceipt.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ success: false, message: 'Document not found' });
+
+    await prisma.documentReceipt.delete({ where: { id } });
+    broadcastEvent('document_deleted', { id });
+    res.json({ success: true, message: 'Document removed from vault successfully' });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
   }
 };
 
@@ -557,6 +709,37 @@ export const createPersonalIncome = async (req: AuthRequest, res: Response) => {
 
     broadcastEvent('personal_income_created', income);
     res.status(201).json({ success: true, income });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const deletePersonalIncome = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const existing = await prisma.personalIncome.findUnique({
+      where: { id },
+      include: { transaction: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Personal income entry not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (existing.paymentMethodAccountId) {
+        await tx.paymentMethodAccount.update({
+          where: { id: existing.paymentMethodAccountId },
+          data: { currentBalance: { decrement: existing.amount } },
+        });
+      }
+      if (existing.transaction) {
+        await tx.transaction.delete({ where: { id: existing.transaction.id } });
+      }
+      await tx.personalIncome.delete({ where: { id } });
+    });
+
+    broadcastEvent('personal_income_deleted', { id });
+    res.json({ success: true, message: 'Personal income entry deleted and balance reversed' });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
   }

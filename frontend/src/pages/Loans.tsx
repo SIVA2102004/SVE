@@ -3,14 +3,11 @@ import api from '../api/client';
 import { formatINR, formatDate } from '../utils/formatters';
 import { Loan } from '../types';
 import {
-  CreditCard,
   Plus,
   RefreshCw,
   X,
-  Calendar,
-  CheckCircle2,
-  Clock,
   ArrowRight,
+  Trash2,
 } from 'lucide-react';
 
 const Loans: React.FC = () => {
@@ -36,21 +33,29 @@ const Loans: React.FC = () => {
 
   // Pay EMI form
   const [selectedAcc, setSelectedAcc] = useState('');
+  const [payMode, setPayMode] = useState('BANK_TRANSFER');
   const [saving, setSaving] = useState(false);
+
+  const normalizeLoans = (raw: any): Loan[] => {
+    const list = Array.isArray(raw) ? raw : raw?.loans || [];
+    return list.map((l: any) => ({
+      ...l,
+      bankName: l.bankName || l.lender || l.loanName || 'Lender',
+      loanType: l.loanType || l.loanName || 'Business Loan',
+      emiAmount: l.monthlyEmi || l.emiAmount || 0,
+      dueDayOfMonth: l.dueDayOfMonth || (l.nextEmiDate ? new Date(l.nextEmiDate).getDate() : 5),
+    }));
+  };
 
   const fetchLoans = async () => {
     try {
       setLoading(true);
       const [lRes, aRes] = await Promise.all([api.get('/loans'), api.get('/payment-accounts')]);
-      const list = Array.isArray(lRes.data) ? lRes.data : lRes.data?.loans || [];
-      const normalized = list.map((l: any) => ({
-        ...l,
-        emiAmount: l.monthlyEmi || l.emiAmount,
-      }));
+      const normalized = normalizeLoans(lRes.data);
       setLoans(normalized);
       const accList = Array.isArray(aRes.data) ? aRes.data : aRes.data?.accounts || [];
       setAccounts(accList);
-      if (accList.length > 0) setSelectedAcc(accList[0].id);
+      if (accList.length > 0) setSelectedAcc((prev) => prev || accList[0].id);
     } catch (err) {
       console.error(err);
     } finally {
@@ -100,20 +105,36 @@ const Loans: React.FC = () => {
     setSaving(true);
     try {
       await api.post(`/loans/installments/${payEmiModal.installment.id}/pay`, {
-        paymentAccountId: selectedAcc,
+        paymentMethodAccountId: selectedAcc || undefined,
+        paymentMethod: payMode,
       });
       alert('EMI installment recorded successfully!');
       setPayEmiModal(null);
-      await fetchLoans();
-      if (activeLoanSchedule && activeLoanSchedule.id === payEmiModal.loan.id) {
-        const refreshed = await api.get('/loans');
-        const updated = refreshed.data.find((l: any) => l.id === payEmiModal.loan.id);
-        setActiveLoanSchedule(updated);
+      const refreshed = await api.get('/loans');
+      const normalized = normalizeLoans(refreshed.data);
+      setLoans(normalized);
+      if (activeLoanSchedule) {
+        const updated = normalized.find((l) => l.id === payEmiModal.loan.id);
+        if (updated) setActiveLoanSchedule(updated);
       }
     } catch (err: any) {
       alert(err.response?.data?.message || err.response?.data?.error || 'Failed to pay EMI');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteLoan = async (loan: Loan) => {
+    const label = loan.loanName || loan.bankName || 'this loan';
+    if (!window.confirm(`Delete "${label}" and all its installment schedule? This cannot be undone.`)) {
+      return;
+    }
+    try {
+      await api.delete(`/loans/${loan.id}`);
+      if (activeLoanSchedule?.id === loan.id) setActiveLoanSchedule(null);
+      await fetchLoans();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to delete loan');
     }
   };
 
@@ -150,7 +171,12 @@ const Loans: React.FC = () => {
             No active loans recorded. Click "+ Add Loan" to set up bank financing.
           </div>
         ) : (
-          loans.map((loan) => (
+          loans.map((loan) => {
+            const paidPrincipal = Math.max(0, loan.principalAmount - (loan.remainingAmount ?? loan.principalAmount));
+            const progressPct = loan.principalAmount > 0 ? Math.min(100, Math.round((paidPrincipal / loan.principalAmount) * 100)) : 0;
+            const paidEmis = loan.installments?.filter((i) => i.status === 'PAID').length || 0;
+            const totalEmis = loan.installments?.length || loan.tenureMonths;
+            return (
             <div
               key={loan.id}
               className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 flex flex-col justify-between hover:shadow-md transition-shadow"
@@ -158,12 +184,25 @@ const Loans: React.FC = () => {
               <div>
                 <div className="flex items-start justify-between">
                   <div>
-                    <h3 className="font-bold text-slate-800 text-base">{loan.bankName}</h3>
-                    <p className="text-xs text-brand-600 font-semibold">{loan.loanType}</p>
+                    <h3 className="font-bold text-slate-800 text-base">{loan.lender || loan.bankName}</h3>
+                    <p className="text-xs text-brand-600 font-semibold">{loan.loanName || loan.loanType}</p>
                   </div>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">
-                    {loan.status}
-                  </span>
+                  <div className="flex items-center space-x-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        loan.status === 'CLOSED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {loan.status}
+                    </span>
+                    <button
+                      onClick={() => handleDeleteLoan(loan)}
+                      title="Delete Loan"
+                      className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-xl border border-slate-100">
@@ -172,22 +211,35 @@ const Loans: React.FC = () => {
                     <p className="font-bold text-slate-700">{formatINR(loan.principalAmount)}</p>
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-slate-400">Monthly EMI</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-400">EMI Amount</span>
                     <p className="font-bold text-rose-600">{formatINR(loan.emiAmount)}</p>
                   </div>
                   <div className="mt-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">Tenure</span>
-                    <p className="font-bold text-slate-700">{loan.tenureMonths} Months</p>
+                    <span className="text-[10px] uppercase font-bold text-slate-400">Remaining</span>
+                    <p className="font-bold text-amber-700">{formatINR(loan.remainingAmount ?? loan.principalAmount)}</p>
                   </div>
                   <div className="mt-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">Interest</span>
-                    <p className="font-bold text-slate-700">{loan.interestRate}% p.a.</p>
+                    <span className="text-[10px] uppercase font-bold text-slate-400">Interest / Tenure</span>
+                    <p className="font-bold text-slate-700">{loan.interestRate}% • {loan.tenureMonths}m</p>
+                  </div>
+                </div>
+
+                {/* Repayment Progress Bar */}
+                <div className="mt-3">
+                  <div className="flex justify-between text-[11px] font-semibold text-slate-500 mb-1">
+                    <span>Paid: {paidEmis}/{totalEmis} EMIs</span>
+                    <span>{progressPct}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${progressPct}%` }} />
                   </div>
                 </div>
               </div>
 
               <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-xs text-slate-500">Due day: {loan.dueDayOfMonth}th of month</span>
+                <span className="text-xs text-slate-500">
+                  {loan.nextEmiDate ? `Next: ${formatDate(loan.nextEmiDate)}` : `Due day: ${loan.dueDayOfMonth}th`}
+                </span>
                 <button
                   onClick={() => setActiveLoanSchedule(loan)}
                   className="px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 font-semibold rounded-xl text-xs transition-colors flex items-center space-x-1"
@@ -197,7 +249,8 @@ const Loans: React.FC = () => {
                 </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -235,7 +288,9 @@ const Loans: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {activeLoanSchedule.installments?.map((inst) => (
                     <tr key={inst.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-semibold text-slate-500">{inst.installmentNo}</td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-500">
+                        #{inst.installmentNumber ?? inst.installmentNo}
+                      </td>
                       <td className="py-2.5 px-3 font-medium text-slate-700">{formatDate(inst.dueDate)}</td>
                       <td className="py-2.5 px-3 text-slate-600">{formatINR(inst.principalComponent)}</td>
                       <td className="py-2.5 px-3 text-slate-600">{formatINR(inst.interestComponent)}</td>
@@ -287,14 +342,30 @@ const Loans: React.FC = () => {
             <form onSubmit={handlePayEmi} className="p-6 space-y-4">
               <div className="p-4 bg-slate-50 rounded-xl space-y-1 text-xs">
                 <p>
-                  <strong>Loan:</strong> {payEmiModal.loan.bankName}
+                  <strong>Loan:</strong> {payEmiModal.loan.lender || payEmiModal.loan.bankName}
                 </p>
                 <p>
-                  <strong>Installment #:</strong> {payEmiModal.installment.installmentNo}
+                  <strong>Installment #:</strong> {payEmiModal.installment.installmentNumber ?? payEmiModal.installment.installmentNo}
                 </p>
                 <p className="text-base font-black text-rose-600 pt-1">
                   Amount: {formatINR(payEmiModal.installment.emiAmount)}
                 </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Payment Mode
+                </label>
+                <select
+                  value={payMode}
+                  onChange={(e) => setPayMode(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="BANK_TRANSFER">Bank Transfer / Auto-Debit</option>
+                  <option value="UPI">UPI</option>
+                  <option value="CASH">Cash</option>
+                  <option value="CHEQUE">Cheque</option>
+                </select>
               </div>
 
               <div>
@@ -308,7 +379,7 @@ const Loans: React.FC = () => {
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} (Balance: {formatINR(acc.balance)})
+                      {acc.name} (Balance: {formatINR(acc.currentBalance ?? acc.balance ?? 0)})
                     </option>
                   ))}
                 </select>

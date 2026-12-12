@@ -152,7 +152,9 @@ export const createLoan = async (req: AuthRequest, res: Response) => {
 export const payEmiInstallment = async (req: AuthRequest, res: Response) => {
   try {
     const { installmentId } = req.params;
-    const { paymentMethod = 'BANK_TRANSFER', paymentMethodAccountId } = req.body;
+    const { paymentMethod, paymentMode, paymentMethodAccountId, paymentAccountId } = req.body;
+    const resolvedMethod = paymentMethod || paymentMode || 'BANK_TRANSFER';
+    const resolvedAccountId = paymentMethodAccountId || paymentAccountId || null;
 
     const result = await prisma.$transaction(async (tx) => {
       const installment = await tx.loanInstallment.findUnique({
@@ -169,8 +171,18 @@ export const payEmiInstallment = async (req: AuthRequest, res: Response) => {
           status: 'PAID',
           paidDate: new Date(),
           paidAmount: installment.emiAmount,
-          paymentMethod,
+          paymentMethod: resolvedMethod,
         },
+      });
+
+      // Find next pending installment to update nextEmiDate accurately
+      const nextPending = await tx.loanInstallment.findFirst({
+        where: {
+          loanId: installment.loanId,
+          status: 'PENDING',
+          id: { not: installmentId },
+        },
+        orderBy: { installmentNumber: 'asc' },
       });
 
       const newRemaining = Math.max(0, installment.loan.remainingAmount - installment.principalComponent);
@@ -178,9 +190,23 @@ export const payEmiInstallment = async (req: AuthRequest, res: Response) => {
         where: { id: installment.loanId },
         data: {
           remainingAmount: newRemaining,
-          status: newRemaining === 0 ? 'CLOSED' : 'ACTIVE',
+          nextEmiDate: nextPending ? nextPending.dueDate : null,
+          status: newRemaining === 0 || !nextPending ? 'CLOSED' : 'ACTIVE',
         },
       });
+
+      // Keep EMI reminder synced to next installment or mark completed if loan closed
+      if (nextPending) {
+        await tx.reminder.updateMany({
+          where: { referenceId: installment.loanId, type: 'EMI_DUE', isCompleted: false },
+          data: { dueDate: nextPending.dueDate },
+        });
+      } else {
+        await tx.reminder.updateMany({
+          where: { referenceId: installment.loanId, type: 'EMI_DUE' },
+          data: { isCompleted: true },
+        });
+      }
 
       // Record financial expense transaction
       const transaction = await tx.transaction.create({
@@ -188,8 +214,8 @@ export const payEmiInstallment = async (req: AuthRequest, res: Response) => {
           type: 'EMI',
           category: 'Loan EMI',
           amount: installment.emiAmount,
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           source: 'Shop Account',
           destination: installment.loan.lender,
           description: `EMI Payment: ${installment.loan.loanName} (#${installment.installmentNumber})`,
@@ -198,9 +224,9 @@ export const payEmiInstallment = async (req: AuthRequest, res: Response) => {
         },
       });
 
-      if (paymentMethodAccountId) {
+      if (resolvedAccountId) {
         await tx.paymentMethodAccount.update({
-          where: { id: paymentMethodAccountId },
+          where: { id: resolvedAccountId },
           data: { currentBalance: { decrement: installment.emiAmount } },
         });
       }
@@ -213,7 +239,7 @@ export const payEmiInstallment = async (req: AuthRequest, res: Response) => {
           entityType: 'LOAN',
           entityId: installment.loanId,
           amount: installment.emiAmount,
-          details: JSON.stringify({ installmentNo: installment.installmentNumber }),
+          details: JSON.stringify({ installmentNo: installment.installmentNumber, paymentMethod: resolvedMethod }),
         },
       });
 
@@ -222,6 +248,37 @@ export const payEmiInstallment = async (req: AuthRequest, res: Response) => {
 
     broadcastEvent('emi_paid', result);
     res.json({ success: true, message: 'EMI paid successfully', data: result });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteLoan = async (req: AuthRequest, res: Response) => {
+  try {
+    const { loanId } = req.params;
+    const loan = await prisma.loan.findUnique({ where: { id: loanId } });
+    if (!loan) return res.status(404).json({ success: false, message: 'Loan not found' });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.reminder.deleteMany({ where: { referenceId: loanId, type: 'EMI_DUE' } });
+      await tx.loan.delete({ where: { id: loanId } });
+      if (req.user) {
+        await tx.auditLog.create({
+          data: {
+            userId: req.user.id,
+            userEmail: req.user.email,
+            action: 'LOAN_DELETED',
+            entityType: 'LOAN',
+            entityId: loanId,
+            amount: loan.principalAmount,
+            details: JSON.stringify({ loanName: loan.loanName, lender: loan.lender }),
+          },
+        });
+      }
+    });
+
+    broadcastEvent('loan_deleted', { id: loanId });
+    res.json({ success: true, message: `Loan "${loan.loanName}" deleted successfully` });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
   }

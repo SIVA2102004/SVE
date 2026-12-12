@@ -29,7 +29,7 @@ export const getCashFlowReport = async (req: AuthRequest, res: Response) => {
 
       transactions.forEach((tx) => {
         if (tx.date.getMonth() === idx) {
-          if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT') {
+          if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT' || tx.type === 'CHIT_PAYOUT') {
             income += tx.amount;
           } else if (tx.type !== 'TRANSFER') {
             expense += tx.amount;
@@ -108,7 +108,7 @@ export const getProfitLossReport = async (req: AuthRequest, res: Response) => {
     let operatingExpenses = 0;
 
     transactions.forEach((tx) => {
-      if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT') {
+      if (tx.type === 'INCOME' || tx.type === 'RECEIVABLE_PAYMENT' || tx.type === 'CHIT_PAYOUT') {
         revenue += tx.amount;
       } else if (tx.type === 'PAYABLE_PAYMENT' || tx.category === 'Purchases') {
         costOfGoods += tx.amount;
@@ -122,8 +122,14 @@ export const getProfitLossReport = async (req: AuthRequest, res: Response) => {
 
     const breakdown: Record<string, number> = {};
     transactions.forEach((tx) => {
-      if (tx.type === 'EXPENSE') {
-        const cat = tx.category || 'General Expense';
+      if (
+        tx.type === 'EXPENSE' ||
+        tx.type === 'SALARY' ||
+        tx.type === 'EMI' ||
+        tx.type === 'INSURANCE' ||
+        tx.type === 'CHIT_CONTRIBUTION'
+      ) {
+        const cat = tx.category || tx.type || 'General Expense';
         breakdown[cat] = (breakdown[cat] || 0) + tx.amount;
       }
     });

@@ -9,15 +9,10 @@ import {
   RefreshCw,
   X,
   Calendar,
-  AlertCircle,
-  Building,
-  User,
-  CreditCard,
-  FileText,
-  Clock,
   CheckCircle,
   Edit2,
   Trash2,
+  Search,
 } from 'lucide-react';
 
 interface InsurancePolicy {
@@ -51,6 +46,8 @@ const Insurance: React.FC = () => {
   const [selectedAcc, setSelectedAcc] = useState('');
   const [payMode, setPayMode] = useState('BANK');
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DUE_SOON' | 'OVERDUE'>('ALL');
 
   // Form State
   const { scope } = useScope();
@@ -207,16 +204,13 @@ const Insurance: React.FC = () => {
     if (!payModalPolicy) return;
     setSaving(true);
     try {
-      await api.post('/expenses', {
-        name: `Premium: ${payModalPolicy.policyName} (${payModalPolicy.company})`,
-        category: 'Insurance',
+      await api.post(`/insurance/${payModalPolicy.id}/pay`, {
         amountRupees: payModalPolicy.premiumAmount / 100,
         paymentMethod: payMode,
-        paymentMethodAccountId: selectedAcc,
-        description: `Policy #${payModalPolicy.policyNumber} premium renewal`,
-        scope: payModalPolicy.scope,
+        paymentMethodAccountId: selectedAcc || undefined,
+        advanceCycle: true,
       });
-      alert(`Premium of ${formatINR(payModalPolicy.premiumAmount)} recorded successfully!`);
+      alert(`Premium of ${formatINR(payModalPolicy.premiumAmount)} paid & renewal cycle updated!`);
       setPayModalPolicy(null);
       await fetchPolicies();
     } catch (err: any) {
@@ -226,10 +220,23 @@ const Insurance: React.FC = () => {
     }
   };
 
-  // Filter policies based on active global scope
+  // Filter policies based on active global scope, search, and renewal status
   const filteredPolicies = policies.filter((p) => {
-    if (scope === 'OVERALL') return true;
-    return (p.scope || 'BUSINESS') === scope;
+    const scopeMatch = scope === 'OVERALL' ? true : (p.scope || 'BUSINESS') === scope;
+    if (!scopeMatch) return false;
+    const q = search.toLowerCase();
+    const searchMatch =
+      !q ||
+      p.policyName.toLowerCase().includes(q) ||
+      p.company.toLowerCase().includes(q) ||
+      p.policyNumber.toLowerCase().includes(q) ||
+      (p.policyHolder && p.policyHolder.toLowerCase().includes(q));
+    if (!searchMatch) return false;
+
+    const daysLeft = Math.ceil((new Date(p.expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    if (statusFilter === 'DUE_SOON') return daysLeft >= 0 && daysLeft <= 30;
+    if (statusFilter === 'OVERDUE') return daysLeft < 0;
+    return true;
   });
 
   const totalAnnualPremium = filteredPolicies.reduce((acc, p) => acc + p.premiumAmount, 0);
@@ -264,6 +271,33 @@ const Insurance: React.FC = () => {
         </div>
       </div>
 
+      {/* Search & Renewal Filter */}
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search by policy name, company, policy number, or holder..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+          />
+        </div>
+        <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl">
+          {(['ALL', 'DUE_SOON', 'OVERDUE'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setStatusFilter(tab)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {tab === 'ALL' ? 'All' : tab === 'DUE_SOON' ? 'Due <= 30d' : 'Overdue'}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Grid of Policies */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {loading ? (
@@ -279,8 +313,9 @@ const Insurance: React.FC = () => {
           </div>
         ) : (
           filteredPolicies.map((p) => {
-            const isDueSoon =
-              new Date(p.expiryDate).getTime() - new Date().getTime() < 30 * 24 * 60 * 60 * 1000;
+            const daysLeft = Math.ceil((new Date(p.expiryDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
+            const isOverdue = daysLeft < 0;
+            const isDueSoon = daysLeft >= 0 && daysLeft <= 30;
             return (
               <div
                 key={p.id}
@@ -388,12 +423,23 @@ const Insurance: React.FC = () => {
                       <span className="text-[10px] uppercase font-bold text-slate-400">Next Renewal</span>
                       <p
                         className={`text-xs font-bold flex items-center justify-end ${
-                          isDueSoon ? 'text-amber-600' : 'text-slate-700'
+                          isOverdue ? 'text-rose-600' : isDueSoon ? 'text-amber-600' : 'text-slate-700'
                         }`}
                       >
                         <Calendar className="w-3.5 h-3.5 mr-1" />
                         {new Date(p.expiryDate).toLocaleDateString('en-IN')}
                       </p>
+                      <span
+                        className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          isOverdue
+                            ? 'bg-rose-100 text-rose-700'
+                            : isDueSoon
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {isOverdue ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
+                      </span>
                     </div>
                   </div>
                 </div>

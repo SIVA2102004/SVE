@@ -2,14 +2,10 @@ import React, { useEffect, useState } from 'react';
 import api from '../api/client';
 import { formatINR, formatDate } from '../utils/formatters';
 import {
-  TrendingDown,
   Plus,
   Search,
-  Filter,
-  Receipt,
   RefreshCw,
   X,
-  PieChart as PieIcon,
 } from 'lucide-react';
 import { useSocket } from '../context/SocketContext';
 
@@ -19,10 +15,13 @@ const Expenses: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
 
   // Form State
   const [amountRupees, setAmountRupees] = useState('');
   const [category, setCategory] = useState('Electricity & Utilities');
+  const [expenseDate, setExpenseDate] = useState(new Date().toISOString().split('T')[0]);
+  const [paymentMode, setPaymentMode] = useState('CASH');
   const [description, setDescription] = useState('');
   const [selectedAcc, setSelectedAcc] = useState('');
   const [saving, setSaving] = useState(false);
@@ -37,7 +36,7 @@ const Expenses: React.FC = () => {
       ]);
       const txList = Array.isArray(txRes.data) ? txRes.data : txRes.data?.transactions || [];
       const expenseOnly = txList
-        .filter((t: any) => t.type === 'EXPENSE' || t.type === 'PAYABLE_PAYMENT')
+        .filter((t: any) => (t.type === 'EXPENSE' || t.type === 'PAYABLE_PAYMENT') && t.status !== 'VOID')
         .map((t: any) => ({
           ...t,
           createdAt: t.date || t.createdAt,
@@ -70,14 +69,18 @@ const Expenses: React.FC = () => {
     setSaving(true);
     try {
       await api.post('/transactions/expense', {
+        name: description || category,
         amountRupees: parseFloat(amountRupees),
-        paymentAccountId: selectedAcc,
+        date: expenseDate,
+        paymentMethod: paymentMode,
+        paymentMethodAccountId: selectedAcc || undefined,
         category,
         description: description || category,
       });
       setModalOpen(false);
       setAmountRupees('');
       setDescription('');
+      setExpenseDate(new Date().toISOString().split('T')[0]);
       await fetchExpenses();
     } catch (err: any) {
       alert(err.response?.data?.message || err.response?.data?.error || 'Failed to record expense');
@@ -93,12 +96,20 @@ const Expenses: React.FC = () => {
     'Packaging & Stationery',
     'Transport & Freight',
     'Rent',
+    'Staff Salary',
     'Miscellaneous',
   ];
 
-  const filtered = expenses.filter((e) =>
-    categoryFilter === 'ALL' ? true : e.category === categoryFilter
-  );
+  const filtered = expenses.filter((e) => {
+    const matchesCat = categoryFilter === 'ALL' ? true : e.category === categoryFilter;
+    const q = search.toLowerCase();
+    const matchesSearch =
+      !q ||
+      (e.description || '').toLowerCase().includes(q) ||
+      (e.category || '').toLowerCase().includes(q) ||
+      (e.destination || '').toLowerCase().includes(q);
+    return matchesCat && matchesSearch;
+  });
 
   const totalSpent = filtered.reduce((acc, curr) => (curr.isVoid ? acc : acc + curr.amount), 0);
 
@@ -130,10 +141,16 @@ const Expenses: React.FC = () => {
           <div className="text-2xl font-black text-rose-600 mt-2">{formatINR(totalSpent)}</div>
           <p className="text-xs text-slate-400 mt-1">{filtered.length} Recorded items</p>
         </div>
-        <div className="col-span-2 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <h4 className="text-sm font-bold text-slate-800">Filter by Expense Category</h4>
-            <p className="text-xs text-slate-400">Review departmental costs and petty cash</p>
+        <div className="col-span-2 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search expense details, category, or payee..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
           </div>
           <select
             value={categoryFilter}
@@ -220,35 +237,66 @@ const Expenses: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  Amount (₹) *
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  required
-                  placeholder="e.g. 1250"
-                  value={amountRupees}
-                  onChange={(e) => setAmountRupees(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Amount (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    placeholder="e.g. 1250"
+                    value={amountRupees}
+                    onChange={(e) => setAmountRupees(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={expenseDate}
+                    onChange={(e) => setExpenseDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  Paid From Account
-                </label>
-                <select
-                  value={selectedAcc}
-                  onChange={(e) => setSelectedAcc(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
-                >
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} (Balance: {formatINR(acc.balance)})
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Payment Mode
+                  </label>
+                  <select
+                    value={paymentMode}
+                    onChange={(e) => setPaymentMode(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="CHEQUE">Cheque</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Paid From Account
+                  </label>
+                  <select
+                    value={selectedAcc}
+                    onChange={(e) => setSelectedAcc(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  >
+                    {accounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} (Balance: {formatINR(acc.currentBalance ?? acc.balance ?? 0)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">

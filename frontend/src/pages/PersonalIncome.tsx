@@ -8,13 +8,9 @@ import {
   Plus,
   RefreshCw,
   X,
-  Calendar,
-  Building,
-  TrendingUp,
-  CreditCard,
-  FileText,
-  DollarSign,
   ArrowDownLeft,
+  Search,
+  Trash2,
 } from 'lucide-react';
 
 interface PersonalIncomeRecord {
@@ -38,6 +34,8 @@ const PersonalIncome: React.FC = () => {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedAcc, setSelectedAcc] = useState('');
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('ALL');
 
   // Form State
   const { scope } = useScope();
@@ -101,10 +99,32 @@ const PersonalIncome: React.FC = () => {
     }
   };
 
+  const handleDeleteIncome = async (inc: PersonalIncomeRecord) => {
+    if (!window.confirm(`Delete income entry "${inc.source}" (${formatINR(inc.amount)})? Account balance will be reversed.`)) {
+      return;
+    }
+    try {
+      await api.delete(`/personal-income/${inc.id}`);
+      await fetchIncomes();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to delete income entry');
+    }
+  };
+
   const filteredIncomes = incomes.filter((i) => {
-    if (scope === 'OVERALL') return true;
-    return (i.scope || 'PERSONAL') === scope;
+    const scopeOk = scope === 'OVERALL' ? true : (i.scope || 'PERSONAL') === scope;
+    if (!scopeOk) return false;
+    if (sourceFilter !== 'ALL' && i.source !== sourceFilter) return false;
+    const q = search.toLowerCase();
+    return (
+      !q ||
+      i.source.toLowerCase().includes(q) ||
+      (i.description && i.description.toLowerCase().includes(q)) ||
+      (i.paymentMethodAccount?.name && i.paymentMethodAccount.name.toLowerCase().includes(q))
+    );
   });
+
+  const uniqueSources = Array.from(new Set(incomes.map((i) => i.source).filter(Boolean)));
 
   const totalIncomePaise = filteredIncomes.reduce((acc, i) => acc + i.amount, 0);
 
@@ -138,6 +158,32 @@ const PersonalIncome: React.FC = () => {
         </div>
       </div>
 
+      {/* Search & Source Filter */}
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search by source, account, or notes..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+        </div>
+        <select
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+          className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        >
+          <option value="ALL">All Sources</option>
+          {uniqueSources.map((src) => (
+            <option key={src} value={src}>
+              {src}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Income List Table / Cards */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         {loading ? (
@@ -163,6 +209,7 @@ const PersonalIncome: React.FC = () => {
                   <th className="py-3 px-4">Mode</th>
                   <th className="py-3 px-4">Description</th>
                   <th className="py-3 px-4 text-right">Amount</th>
+                  <th className="py-3 px-4 text-center">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -201,6 +248,15 @@ const PersonalIncome: React.FC = () => {
                     </td>
                     <td className="py-3.5 px-4 text-right font-black text-emerald-600 text-sm">
                       +{formatINR(inc.amount)}
+                    </td>
+                    <td className="py-3.5 px-4 text-center">
+                      <button
+                        onClick={() => handleDeleteIncome(inc)}
+                        title="Delete Income Entry"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </td>
                   </tr>
                 ))}

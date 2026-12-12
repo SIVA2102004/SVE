@@ -326,13 +326,17 @@ export const payDealer = async (req: AuthRequest, res: Response) => {
     const { dealerId } = req.params;
     const {
       amountRupees,
-      paymentMethod = 'BANK_TRANSFER',
+      paymentMethod,
+      paymentMode,
       paymentMethodAccountId,
+      paymentAccountId,
       payableId,
       notes,
       paymentDate,
       idempotencyKey,
     } = req.body;
+    const resolvedMethod = paymentMethod || paymentMode || 'BANK_TRANSFER';
+    const resolvedAccountId = paymentMethodAccountId || paymentAccountId || null;
     const file = req.file;
 
     const payPaise = rupeesToPaise(amountRupees);
@@ -383,8 +387,8 @@ export const payDealer = async (req: AuthRequest, res: Response) => {
           date: txDate,
           type: 'DEALER_EXPENSE',
           amount: payPaise,
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           dealerId,
           payableId: targetPayableId || null,
           notes,
@@ -417,8 +421,8 @@ export const payDealer = async (req: AuthRequest, res: Response) => {
           type: 'PAYABLE_PAYMENT',
           category: 'Dealer Payment',
           amount: payPaise,
-          paymentMethod,
-          paymentMethodAccountId: paymentMethodAccountId || null,
+          paymentMethod: resolvedMethod,
+          paymentMethodAccountId: resolvedAccountId,
           source: 'Shop Account',
           destination: dealer.companyName,
           reference: receiptNumber,
@@ -452,9 +456,9 @@ export const payDealer = async (req: AuthRequest, res: Response) => {
       }
 
       // 7. Deduct from Payment Account balance
-      if (paymentMethodAccountId) {
+      if (resolvedAccountId) {
         await tx.paymentMethodAccount.update({
-          where: { id: paymentMethodAccountId },
+          where: { id: resolvedAccountId },
           data: { currentBalance: { decrement: payPaise } },
         });
       }

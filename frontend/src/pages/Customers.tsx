@@ -194,14 +194,17 @@ const Customers: React.FC = () => {
     try {
       const res = await api.post(`/customers/${paymentModalCust.id}/payment`, {
         amountRupees: parseFloat(payAmount),
-        paymentAccountId: selectedAcc,
-        paymentMode: payMode,
+        paymentMethodAccountId: selectedAcc,
+        paymentMethod: payMode,
         paymentDate: payDate,
         notes,
       });
 
-      const updatedCust = res.data.customer;
-      const receiptNo = res.data.transaction.transactionNo;
+      const receiptNo =
+        res.data?.data?.receiptNumber ||
+        res.data?.data?.transaction?.reference ||
+        res.data?.transaction?.transactionNo ||
+        `REC-${Date.now().toString().slice(-5)}`;
 
       // Ask to generate PDF or WhatsApp share
       if (confirm(`Payment of ₹${payAmount} recorded successfully!\nWould you like to download the payment receipt PDF?`)) {
@@ -656,7 +659,7 @@ const Customers: React.FC = () => {
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.type})
+                      {acc.name} ({acc.type}) - Balance: {formatINR(acc.currentBalance ?? acc.balance ?? 0)}
                     </option>
                   ))}
                 </select>
