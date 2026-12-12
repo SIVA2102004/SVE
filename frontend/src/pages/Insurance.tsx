@@ -87,9 +87,92 @@ function formatFrequencyLabel(freq: string): string {
   return FREQUENCY_LABELS[freq] || freq;
 }
 
+const INSURANCE_MONTHS_MAP: Record<string, number> = {
+  MONTHLY: 1,
+  TWO_MONTHS: 2,
+  QUARTERLY: 3,
+  HALF_YEARLY: 6,
+  YEARLY: 12,
+};
+
+function addMonthsUTCClient(baseDate: Date, monthsToAdd: number): Date {
+  const anchorDay = baseDate.getUTCDate();
+  const targetYear = baseDate.getUTCFullYear();
+  const targetMonth = baseDate.getUTCMonth() + monthsToAdd;
+  const normalizedYear = targetYear + Math.floor(targetMonth / 12);
+  const normalizedMonth = ((targetMonth % 12) + 12) % 12;
+  const maxDayInTargetMonth = new Date(Date.UTC(normalizedYear, normalizedMonth + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(normalizedYear, normalizedMonth, Math.min(anchorDay, maxDayInTargetMonth)));
+}
+
+function toUTCDateOnly(dateInput?: string | null): Date | null {
+  if (!dateInput) return null;
+  const iso = dateInput.slice(0, 10);
+  const parsed = new Date(`${iso}T00:00:00.000Z`);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function computePolicyPaymentTotals(p: InsurancePolicy) {
+  const isCompletedPolicy = p.status === 'COMPLETED' || p.status === 'PAID';
+  const premium = Math.max(0, Number(p.premiumAmount) || 0);
+
+  if (p.frequency === 'SINGLE') {
+    const paidInstallments = isCompletedPolicy ? 1 : 0;
+    const remainingInstallments = 1 - paidInstallments;
+    return {
+      totalInstallments: 1,
+      paidInstallments,
+      remainingInstallments,
+      totalAmount: premium,
+      paidAmount: paidInstallments * premium,
+      remainingAmount: remainingInstallments * premium,
+    };
+  }
+
+  const start = toUTCDateOnly(p.startDate) || toUTCDateOnly(p.nextPaymentDate) || toUTCDateOnly(p.expiryDate);
+  const end = toUTCDateOnly(p.expiryDate) || start;
+  const nextDue = toUTCDateOnly(p.nextPaymentDate) || end;
+
+  if (!start || !end) {
+    return {
+      totalInstallments: 1,
+      paidInstallments: isCompletedPolicy ? 1 : 0,
+      remainingInstallments: isCompletedPolicy ? 0 : 1,
+      totalAmount: premium,
+      paidAmount: isCompletedPolicy ? premium : 0,
+      remainingAmount: isCompletedPolicy ? 0 : premium,
+    };
+  }
+
+  const stepMonths = INSURANCE_MONTHS_MAP[p.frequency] || 12;
+  const scheduleDates: Date[] = [];
+  for (let k = 0; k < 600; k++) {
+    const d = addMonthsUTCClient(start, k * stepMonths);
+    if (d > end) break;
+    scheduleDates.push(d);
+  }
+  if (scheduleDates.length === 0) scheduleDates.push(start);
+
+  const totalInstallments = scheduleDates.length;
+  const paidInstallments = isCompletedPolicy
+    ? totalInstallments
+    : Math.min(totalInstallments, scheduleDates.filter((d) => (nextDue ? d < nextDue : false)).length);
+  const remainingInstallments = Math.max(0, totalInstallments - paidInstallments);
+
+  return {
+    totalInstallments,
+    paidInstallments,
+    remainingInstallments,
+    totalAmount: totalInstallments * premium,
+    paidAmount: paidInstallments * premium,
+    remainingAmount: remainingInstallments * premium,
+  };
+}
+
 const Insurance: React.FC = () => {
   const [policies, setPolicies] = useState<InsurancePolicy[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedPolicyId, setSelectedPolicyId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<InsurancePolicy | null>(null);
   const [payModalPolicy, setPayModalPolicy] = useState<InsurancePolicy | null>(null);
@@ -392,6 +475,36 @@ const Insurance: React.FC = () => {
     .filter((p) => p.status !== 'COMPLETED' && p.status !== 'PAID')
     .reduce((acc, p) => acc + p.premiumAmount, 0);
 
+  const selectedPolicy = selectedPolicyId
+    ? filteredPolicies.find((p) => p.id === selectedPolicyId) || null
+    : null;
+
+  const summaryPolicies = selectedPolicy ? [selectedPolicy] : filteredPolicies;
+  const liveSummary = summaryPolicies.reduce(
+    (acc, p) => {
+      const stats = computePolicyPaymentTotals(p);
+      acc.totalPayable += stats.totalAmount;
+      acc.paidTillNow += stats.paidAmount;
+      acc.remainingToPay += stats.remainingAmount;
+      acc.totalInstallments += stats.totalInstallments;
+      acc.paidInstallments += stats.paidInstallments;
+      acc.remainingInstallments += stats.remainingInstallments;
+      return acc;
+    },
+    {
+      totalPayable: 0,
+      paidTillNow: 0,
+      remainingToPay: 0,
+      totalInstallments: 0,
+      paidInstallments: 0,
+      remainingInstallments: 0,
+    }
+  );
+  const paidPercent =
+    liveSummary.totalPayable > 0
+      ? Math.round((liveSummary.paidTillNow / liveSummary.totalPayable) * 100)
+      : 0;
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Top Banner */}
@@ -409,7 +522,7 @@ const Insurance: React.FC = () => {
         </div>
         <div className="flex items-center space-x-3">
           <div className="text-right hidden sm:block">
-            <span className="text-[10px] uppercase font-bold text-slate-400">Total Committed Premiums</span>
+            <span className="text-[10px] uppercase font-bold text-slate-400">Active Cycle Premium</span>
             <p className="text-base font-black text-indigo-600">{formatINR(totalAnnualPremium)}</p>
           </div>
           <button
@@ -419,6 +532,90 @@ const Insurance: React.FC = () => {
             <Plus className="w-4 h-4" />
             <span>Add Policy</span>
           </button>
+        </div>
+      </div>
+
+      {/* Three Live Summary Boxes (All Policies or Selected Policy) */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <p className="text-xs font-bold text-slate-600">
+            {selectedPolicy ? (
+              <span>
+                Showing Policy Details:{' '}
+                <span className="text-brand-700 font-black">{selectedPolicy.policyName}</span>{' '}
+                <span className="text-slate-400 font-mono">(#{selectedPolicy.policyNumber})</span>
+              </span>
+            ) : (
+              <span>
+                Live Portfolio Totals across <span className="text-indigo-700 font-black">{filteredPolicies.length} Policies</span>{' '}
+                <span className="text-slate-400 font-normal">(Tap or click any policy card below to view only that policy)</span>
+              </span>
+            )}
+          </p>
+          {selectedPolicy && (
+            <button
+              type="button"
+              onClick={() => setSelectedPolicyId(null)}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Show All {filteredPolicies.length} Policies</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="bg-white p-5 rounded-2xl border border-indigo-200/80 shadow-sm relative overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-indigo-500" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              {selectedPolicy ? 'Policy Total To Pay' : 'Total Amount To Be Paid (All Policies)'}
+            </span>
+            <p className="text-2xl font-black text-indigo-700 mt-1">{formatINR(liveSummary.totalPayable)}</p>
+            <p className="text-[11px] text-slate-500 font-medium mt-1">
+              {liveSummary.totalInstallments} total scheduled installments (Start to End)
+            </p>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Total Amount Paid Till Now
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">
+                {paidPercent}% Paid
+              </span>
+            </div>
+            <p className="text-2xl font-black text-emerald-600 mt-1">{formatINR(liveSummary.paidTillNow)}</p>
+            <div className="mt-2 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, paidPercent))}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 font-medium mt-1">
+              {liveSummary.paidInstallments} of {liveSummary.totalInstallments} installments completed
+            </p>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl border border-rose-200/80 shadow-sm relative overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-rose-500" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              {selectedPolicy ? 'Policy Remaining To Pay' : 'Balance Amount Left To Pay'}
+            </span>
+            <p
+              className={`text-2xl font-black mt-1 ${
+                liveSummary.remainingToPay === 0 ? 'text-emerald-600' : 'text-rose-600'
+              }`}
+            >
+              {formatINR(liveSummary.remainingToPay)}
+            </p>
+            <p className="text-[11px] text-slate-500 font-medium mt-1">
+              {liveSummary.remainingInstallments === 0
+                ? 'All installments paid in full'
+                : `${liveSummary.remainingInstallments} upcoming installments remaining`}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -491,6 +688,7 @@ const Insurance: React.FC = () => {
           </div>
         ) : (
           filteredPolicies.map((p) => {
+            const isSelected = selectedPolicy?.id === p.id;
             const isCompletedPolicy = p.status === 'COMPLETED' || p.status === 'PAID';
             const dueTarget = p.nextPaymentDate || p.expiryDate;
             const daysLeft = Math.ceil((new Date(dueTarget).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
@@ -499,11 +697,18 @@ const Insurance: React.FC = () => {
             return (
               <div
                 key={p.id}
-                className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 flex flex-col justify-between hover:shadow-md transition-shadow relative overflow-hidden"
+                onClick={() => setSelectedPolicyId((prev) => (prev === p.id ? null : p.id))}
+                className={`bg-white rounded-2xl border shadow-sm p-5 flex flex-col justify-between hover:shadow-md transition-all relative overflow-hidden cursor-pointer ${
+                  isSelected
+                    ? 'border-brand-600 ring-2 ring-brand-500/40 bg-brand-50/10'
+                    : 'border-slate-200/80'
+                }`}
               >
                 <div
                   className={`absolute top-0 left-0 right-0 h-1.5 ${
-                    isCompletedPolicy
+                    isSelected
+                      ? 'bg-brand-600'
+                      : isCompletedPolicy
                       ? 'bg-emerald-600'
                       : p.scope === 'BUSINESS'
                       ? 'bg-brand-600'
@@ -514,9 +719,16 @@ const Insurance: React.FC = () => {
                 <div>
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        {p.insuranceType}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          {p.insuranceType}
+                        </span>
+                        {isSelected && (
+                          <span className="px-1.5 py-0.5 rounded bg-brand-600 text-white text-[9px] font-bold uppercase">
+                            Selected
+                          </span>
+                        )}
+                      </div>
                       <h3 className="font-bold text-slate-800 text-base mt-0.5">{p.policyName}</h3>
                       <p className="text-xs font-semibold text-slate-600">{p.company}</p>
                     </div>
@@ -531,14 +743,20 @@ const Insurance: React.FC = () => {
                         {p.scope === 'PERSONAL' || p.scope === 'FAMILY' ? 'Personal' : p.scope}
                       </span>
                       <button
-                        onClick={() => openEditModal(p)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditModal(p);
+                        }}
                         title="Edit Policy"
                         className="p-1 text-slate-400 hover:text-brand-600 hover:bg-slate-100 rounded-lg transition-colors"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => handleDeletePolicy(p)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeletePolicy(p);
+                        }}
                         title="Delete Policy"
                         className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                       >
@@ -653,7 +871,10 @@ const Insurance: React.FC = () => {
                     </div>
                   ) : (
                     <button
-                      onClick={() => setPayModalPolicy(p)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPayModalPolicy(p);
+                      }}
                       className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition-colors flex items-center justify-center space-x-1.5 shadow-sm"
                     >
                       <CheckCircle className="w-3.5 h-3.5" />
