@@ -31,9 +31,46 @@ interface InsurancePolicy {
   expiryDate: string;
   maturityDate?: string;
   nextPaymentDate?: string;
+  nextIntimationDate?: string;
+  reminderDays?: number;
   vehicleOrAsset?: string;
   status: string;
   notes?: string;
+}
+
+function addDaysStr(dateStr: string, days: number): string {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (isNaN(d.getTime())) return '';
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function addCycleMonthsStr(dateStr: string, freq: string): string {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (isNaN(d.getTime())) return '';
+  const monthsMap: Record<string, number> = {
+    MONTHLY: 1,
+    TWO_MONTHS: 2,
+    QUARTERLY: 3,
+    HALF_YEARLY: 6,
+    YEARLY: 12,
+  };
+  const step = monthsMap[freq];
+  if (!step) return dateStr;
+
+  const anchorDay = d.getDate();
+  const targetMonth = d.getMonth() + step;
+  const targetYear = d.getFullYear() + Math.floor(targetMonth / 12);
+  const normMonth = ((targetMonth % 12) + 12) % 12;
+  const maxDay = new Date(targetYear, normMonth + 1, 0).getDate();
+  const finalDay = Math.min(anchorDay, maxDay);
+
+  return `${targetYear}-${String(normMonth + 1).padStart(2, '0')}-${String(finalDay).padStart(2, '0')}`;
 }
 
 const Insurance: React.FC = () => {
@@ -66,8 +103,9 @@ const Insurance: React.FC = () => {
   const [startDate, setStartDate] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
   const [maturityDate, setMaturityDate] = useState('');
+  const [nextPaymentDate, setNextPaymentDate] = useState('');
   const [intimationDate, setIntimationDate] = useState('');
-  const [remindDays, setRemindDays] = useState('7');
+  const [remindDays, setRemindDays] = useState('5');
   const [vehicleOrAsset, setVehicleOrAsset] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -114,10 +152,74 @@ const Insurance: React.FC = () => {
     setStartDate('');
     setExpiryDate('');
     setMaturityDate('');
+    setNextPaymentDate('');
     setIntimationDate('');
-    setRemindDays('7');
+    setRemindDays('5');
     setVehicleOrAsset('');
     setNotes('');
+  };
+
+  const handleFrequencyChange = (newFreq: string) => {
+    setFrequency(newFreq);
+    const adv = parseInt(remindDays, 10) || 0;
+    if (newFreq === 'SINGLE') {
+      const baseDue = expiryDate || nextPaymentDate;
+      if (baseDue) {
+        setNextPaymentDate(baseDue);
+        setIntimationDate(addDaysStr(baseDue, -adv));
+      }
+      return;
+    }
+
+    if (nextPaymentDate) {
+      setIntimationDate(addDaysStr(nextPaymentDate, -adv));
+    } else if (startDate) {
+      let computedDue = addCycleMonthsStr(startDate, newFreq);
+      if (expiryDate && computedDue > expiryDate) computedDue = expiryDate;
+      setNextPaymentDate(computedDue);
+      setIntimationDate(addDaysStr(computedDue, -adv));
+    } else if (expiryDate) {
+      setIntimationDate(addDaysStr(expiryDate, -adv));
+    }
+  };
+
+  const handleStartDateChange = (newStart: string) => {
+    setStartDate(newStart);
+    if (!newStart || frequency === 'SINGLE') return;
+    if (!nextPaymentDate) {
+      const adv = parseInt(remindDays, 10) || 0;
+      let computedDue = addCycleMonthsStr(newStart, frequency);
+      if (expiryDate && computedDue > expiryDate) computedDue = expiryDate;
+      setNextPaymentDate(computedDue);
+      setIntimationDate(addDaysStr(computedDue, -adv));
+    }
+  };
+
+  const handleNextPaymentDateChange = (newDue: string) => {
+    setNextPaymentDate(newDue);
+    if (newDue) {
+      const adv = parseInt(remindDays, 10) || 0;
+      setIntimationDate(addDaysStr(newDue, -adv));
+    }
+  };
+
+  const handleIntimationDateChange = (newIntimation: string) => {
+    setIntimationDate(newIntimation);
+    if (newIntimation && !nextPaymentDate) {
+      const adv = parseInt(remindDays, 10) || 0;
+      let derivedDue = addDaysStr(newIntimation, adv);
+      if (expiryDate && derivedDue > expiryDate) derivedDue = expiryDate;
+      setNextPaymentDate(derivedDue);
+    }
+  };
+
+  const handleRemindDaysChange = (newDays: string) => {
+    setRemindDays(newDays);
+    const adv = parseInt(newDays, 10) || 0;
+    const baseDue = nextPaymentDate || (frequency === 'SINGLE' ? expiryDate : '');
+    if (baseDue) {
+      setIntimationDate(addDaysStr(baseDue, -adv));
+    }
   };
 
   const openCreateModal = () => {
@@ -141,7 +243,9 @@ const Insurance: React.FC = () => {
     setStartDate(p.startDate ? new Date(p.startDate).toISOString().split('T')[0] : '');
     setExpiryDate(p.expiryDate ? new Date(p.expiryDate).toISOString().split('T')[0] : '');
     setMaturityDate(p.maturityDate ? new Date(p.maturityDate).toISOString().split('T')[0] : '');
-    setIntimationDate('');
+    setNextPaymentDate(p.nextPaymentDate ? new Date(p.nextPaymentDate).toISOString().split('T')[0] : '');
+    setIntimationDate(p.nextIntimationDate ? new Date(p.nextIntimationDate).toISOString().split('T')[0] : '');
+    setRemindDays(String(p.reminderDays ?? 5));
     setVehicleOrAsset(p.vehicleOrAsset || '');
     setNotes(p.notes || '');
     setModalOpen(true);
@@ -177,8 +281,9 @@ const Insurance: React.FC = () => {
         startDate: startDate || undefined,
         expiryDate,
         maturityDate: maturityDate || undefined,
+        nextPaymentDate: nextPaymentDate || undefined,
         intimationDate: intimationDate || undefined,
-        remindDays: parseInt(remindDays) || 7,
+        remindDays: parseInt(remindDays, 10) || 5,
         vehicleOrAsset: vehicleOrAsset || undefined,
         notes: notes || undefined,
       };
@@ -233,7 +338,8 @@ const Insurance: React.FC = () => {
       (p.policyHolder && p.policyHolder.toLowerCase().includes(q));
     if (!searchMatch) return false;
 
-    const daysLeft = Math.ceil((new Date(p.expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    const dueTarget = p.nextPaymentDate || p.expiryDate;
+    const daysLeft = Math.ceil((new Date(dueTarget).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
     if (statusFilter === 'DUE_SOON') return daysLeft >= 0 && daysLeft <= 30;
     if (statusFilter === 'OVERDUE') return daysLeft < 0;
     return true;
@@ -313,7 +419,8 @@ const Insurance: React.FC = () => {
           </div>
         ) : (
           filteredPolicies.map((p) => {
-            const daysLeft = Math.ceil((new Date(p.expiryDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
+            const dueTarget = p.nextPaymentDate || p.expiryDate;
+            const daysLeft = Math.ceil((new Date(dueTarget).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
             const isOverdue = daysLeft < 0;
             const isDueSoon = daysLeft >= 0 && daysLeft <= 30;
             return (
@@ -420,26 +527,33 @@ const Insurance: React.FC = () => {
                       <p className="text-base font-black text-rose-600">{formatINR(p.premiumAmount)}</p>
                     </div>
                     <div className="text-right">
-                      <span className="text-[10px] uppercase font-bold text-slate-400">Next Renewal</span>
+                      <span className="text-[10px] uppercase font-bold text-slate-400">Next Payment Due</span>
                       <p
                         className={`text-xs font-bold flex items-center justify-end ${
                           isOverdue ? 'text-rose-600' : isDueSoon ? 'text-amber-600' : 'text-slate-700'
                         }`}
                       >
                         <Calendar className="w-3.5 h-3.5 mr-1" />
-                        {new Date(p.expiryDate).toLocaleDateString('en-IN')}
+                        {new Date(dueTarget).toLocaleDateString('en-IN')}
                       </p>
-                      <span
-                        className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          isOverdue
-                            ? 'bg-rose-100 text-rose-700'
-                            : isDueSoon
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-50 text-emerald-700'
-                        }`}
-                      >
-                        {isOverdue ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
-                      </span>
+                      <div className="flex items-center justify-end gap-1 mt-0.5 flex-wrap">
+                        {p.nextIntimationDate && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/70">
+                            Remind: {new Date(p.nextIntimationDate).toLocaleDateString('en-IN')}
+                          </span>
+                        )}
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            isOverdue
+                              ? 'bg-rose-100 text-rose-700'
+                              : isDueSoon
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {isOverdue ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -596,7 +710,7 @@ const Insurance: React.FC = () => {
                   </label>
                   <select
                     value={frequency}
-                    onChange={(e) => setFrequency(e.target.value)}
+                    onChange={(e) => handleFrequencyChange(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-brand-500"
                   >
                     <option value="MONTHLY">Every 1 Month (Monthly)</option>
@@ -631,13 +745,13 @@ const Insurance: React.FC = () => {
                   <input
                     type="date"
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => handleStartDateChange(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-brand-500"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                    End / Renewal Date *
+                    End / Policy Expiry Date *
                   </label>
                   <input
                     type="date"
@@ -660,35 +774,74 @@ const Insurance: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-amber-50/70 rounded-xl border border-amber-200/80">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-amber-900 mb-1">
-                    First Intimation / Reminder Date
-                  </label>
-                  <input
-                    type="date"
-                    value={intimationDate}
-                    onChange={(e) => setIntimationDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-amber-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-amber-500"
-                  />
-                  <span className="text-[10px] text-amber-700 mt-0.5 block">When to start alerting (e.g. 15 days before renewal)</span>
+              <div className="p-3.5 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-amber-900 mb-1">
+                      First Payment Due Date
+                    </label>
+                    <input
+                      type="date"
+                      value={nextPaymentDate}
+                      onChange={(e) => handleNextPaymentDateChange(e.target.value)}
+                      className="w-full px-3 py-2 border border-amber-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-amber-500"
+                    />
+                    <span className="text-[10px] text-amber-700 mt-0.5 block">e.g. 15-01-2027 (Auto-calculates reminder)</span>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-amber-900 mb-1">
+                      Reminder Notice Advance
+                    </label>
+                    <select
+                      value={remindDays}
+                      onChange={(e) => handleRemindDaysChange(e.target.value)}
+                      className="w-full px-3 py-2 border border-amber-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-amber-500 font-semibold"
+                    >
+                      <option value="0">On Due Date (0 Days)</option>
+                      <option value="3">3 Days Before Due Date</option>
+                      <option value="5">5 Days Before Due Date</option>
+                      <option value="7">7 Days Before Due Date (1 Week)</option>
+                      <option value="15">15 Days Before Due Date</option>
+                      <option value="30">30 Days Before Due Date (1 Month)</option>
+                    </select>
+                    <span className="text-[10px] text-amber-700 mt-0.5 block">Pre-due alert interval</span>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-amber-900 mb-1">
+                      First Intimation / Reminder Date
+                    </label>
+                    <input
+                      type="date"
+                      value={intimationDate}
+                      onChange={(e) => handleIntimationDateChange(e.target.value)}
+                      className="w-full px-3 py-2 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 bg-white focus:ring-2 focus:ring-amber-500"
+                    />
+                    <span className="text-[10px] text-amber-700 mt-0.5 block">Auto-filled or pick exact date (e.g. 10th)</span>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-amber-900 mb-1">
-                    Reminder Notice Advance
-                  </label>
-                  <select
-                    value={remindDays}
-                    onChange={(e) => setRemindDays(e.target.value)}
-                    className="w-full px-3 py-2 border border-amber-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-amber-500 font-semibold"
-                  >
-                    <option value="3">3 Days Before Due Date</option>
-                    <option value="7">7 Days Before Due Date (1 Week)</option>
-                    <option value="15">15 Days Before Due Date</option>
-                    <option value="30">30 Days Before Due Date (1 Month)</option>
-                  </select>
-                  <span className="text-[10px] text-amber-700 mt-0.5 block">Pre-due notification alert interval</span>
-                </div>
+
+                {intimationDate && frequency !== 'SINGLE' && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-900 flex items-start gap-2">
+                    <span>🔄</span>
+                    <div>
+                      <span className="font-bold">Auto-Recurring Schedule Active:</span> Reminds on{' '}
+                      <strong>{new Date(`${intimationDate}T00:00:00`).toLocaleDateString('en-IN')}</strong>, then
+                      automatically advances to{' '}
+                      <strong>
+                        {new Date(`${addCycleMonthsStr(intimationDate, frequency)}T00:00:00`).toLocaleDateString('en-IN')}
+                      </strong>{' '}
+                      ({frequency.replace('_', ' ').toLowerCase()})
+                      {expiryDate ? (
+                        <>
+                          {' '}
+                          until policy ends on{' '}
+                          <strong>{new Date(`${expiryDate}T00:00:00`).toLocaleDateString('en-IN')}</strong>
+                        </>
+                      ) : null}
+                      .
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>

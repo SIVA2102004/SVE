@@ -3,6 +3,7 @@ import { prisma } from '../utils/prisma.js';
 import { getTodayIST, isPast930AmIST, isPast1230PmIST, getNextDayOfWeekDate } from '../utils/date.js';
 import { broadcastEvent } from '../websocket/socket.js';
 import { syncDealerReminder } from '../controllers/dealerController.js';
+import { advanceDateByInsuranceFrequency } from '../controllers/miscController.js';
 
 /**
  * Executes the 9:30 AM Auto-Absent check for any unmarked staff.
@@ -218,6 +219,59 @@ export const initAttendanceScheduler = () => {
               nextDate,
               dealer.pendingBalance
             );
+          }
+        }
+
+        // Auto-roll over recurring Insurance Policy reminders when payment cycle date has passed
+        const activePolicies = await prisma.insurancePolicy.findMany({
+          where: {
+            status: 'ACTIVE',
+            frequency: { not: 'SINGLE' },
+            nextPaymentDate: { lt: todayIST },
+          },
+        });
+
+        for (const policy of activePolicies) {
+          let nextPayment = new Date(policy.nextPaymentDate || policy.expiryDate);
+          const policyEnd = new Date(policy.expiryDate);
+
+          const existingReminder = await prisma.reminder.findFirst({
+            where: { referenceId: policy.id, type: 'INSURANCE_EXPIRY' },
+          });
+          let nextIntimation = existingReminder
+            ? new Date(existingReminder.dueDate)
+            : new Date(nextPayment.getTime() - (policy.reminderDays || 7) * 86400000);
+
+          // Advance forward until reaching current/upcoming cycle (capped safely at 60 iterations)
+          let safety = 0;
+          while (nextPayment < todayIST && safety < 60) {
+            nextPayment = advanceDateByInsuranceFrequency(nextPayment, policy.frequency);
+            nextIntimation = advanceDateByInsuranceFrequency(nextIntimation, policy.frequency);
+            safety++;
+          }
+
+          if (nextPayment <= policyEnd) {
+            await prisma.insurancePolicy.update({
+              where: { id: policy.id },
+              data: { nextPaymentDate: nextPayment },
+            });
+            if (existingReminder) {
+              await prisma.reminder.update({
+                where: { id: existingReminder.id },
+                data: { dueDate: nextIntimation, isCompleted: false },
+              });
+            }
+          } else {
+            await prisma.insurancePolicy.update({
+              where: { id: policy.id },
+              data: { status: 'COMPLETED' },
+            });
+            if (existingReminder) {
+              await prisma.reminder.update({
+                where: { id: existingReminder.id },
+                data: { isCompleted: true },
+              });
+            }
           }
         }
 

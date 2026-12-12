@@ -70,7 +70,10 @@ const Reminders: React.FC = () => {
 
   const handleComplete = async (id: string) => {
     try {
-      await api.patch(`/reminders/${id}/complete`);
+      const res = await api.patch(`/reminders/${id}/complete`);
+      if (res.data?.rescheduled && res.data?.message) {
+        alert(res.data.message);
+      }
       await fetchReminders();
     } catch (err: any) {
       alert(err.response?.data?.error || 'Failed to update reminder');

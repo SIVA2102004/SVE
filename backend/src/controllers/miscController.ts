@@ -68,12 +68,90 @@ export const updatePaymentAccountBalance = async (req: AuthRequest, res: Respons
   }
 };
 
-export const getInsurancePolicies = async (req: AuthRequest, res: Response) => {
+const VALID_INSURANCE_FREQUENCIES = new Set([
+  'MONTHLY',
+  'TWO_MONTHS',
+  'QUARTERLY',
+  'HALF_YEARLY',
+  'YEARLY',
+  'SINGLE',
+]);
+
+const VALID_INSURANCE_SCOPES = new Set(['BUSINESS', 'PERSONAL', 'FAMILY']);
+
+/**
+ * Adds a payment cycle interval to a date while clamping to the month's last day
+ * (e.g., Jan 31 + 1 month => Feb 28/29 instead of rolling into March).
+ */
+export function advanceDateByInsuranceFrequency(baseDate: Date, frequency: string): Date {
+  const result = new Date(baseDate);
+  let monthsToAdd = 12;
+  if (frequency === 'MONTHLY') monthsToAdd = 1;
+  else if (frequency === 'TWO_MONTHS') monthsToAdd = 2;
+  else if (frequency === 'QUARTERLY') monthsToAdd = 3;
+  else if (frequency === 'HALF_YEARLY') monthsToAdd = 6;
+  else if (frequency === 'YEARLY') monthsToAdd = 12;
+  else return result;
+
+  const anchorDay = result.getDate();
+  const targetYear = result.getFullYear();
+  const targetMonth = result.getMonth() + monthsToAdd;
+  const normalizedYear = targetYear + Math.floor(targetMonth / 12);
+  const normalizedMonth = ((targetMonth % 12) + 12) % 12;
+  const maxDayInTargetMonth = new Date(normalizedYear, normalizedMonth + 1, 0).getDate();
+
+  result.setFullYear(normalizedYear, normalizedMonth, Math.min(anchorDay, maxDayInTargetMonth));
+  return result;
+}
+
+function parseValidDate(value: unknown, fieldLabel: string): Date {
+  const parsed = new Date(String(value));
+  if (!value || isNaN(parsed.getTime())) {
+    throw new Error(`Invalid ${fieldLabel} provided.`);
+  }
+  return parsed;
+}
+
+function subtractDays(date: Date, days: number): Date {
+  const d = new Date(date);
+  d.setDate(d.getDate() - days);
+  return d;
+}
+
+function addDays(date: Date, days: number): Date {
+  const d = new Date(date);
+  d.setDate(d.getDate() + days);
+  return d;
+}
+
+export const getInsurancePolicies = async (_req: AuthRequest, res: Response) => {
   try {
-    const policies = await prisma.insurancePolicy.findMany({
-      orderBy: { expiryDate: 'asc' },
+    const [policies, reminders] = await Promise.all([
+      prisma.insurancePolicy.findMany({
+        orderBy: [{ nextPaymentDate: 'asc' }, { expiryDate: 'asc' }],
+      }),
+      prisma.reminder.findMany({
+        where: { type: 'INSURANCE_EXPIRY', isCompleted: false },
+      }),
+    ]);
+
+    const reminderMap = new Map<string, Date>();
+    for (const r of reminders) {
+      if (r.referenceId && !reminderMap.has(r.referenceId)) {
+        reminderMap.set(r.referenceId, r.dueDate);
+      }
+    }
+
+    const enriched = policies.map((p) => {
+      const nextDue = p.nextPaymentDate || p.expiryDate;
+      const fallbackIntimation = subtractDays(new Date(nextDue), p.reminderDays || 7);
+      return {
+        ...p,
+        nextIntimationDate: reminderMap.get(p.id) || fallbackIntimation,
+      };
     });
-    res.json({ success: true, policies });
+
+    res.json({ success: true, policies: enriched });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -95,75 +173,128 @@ export const createInsurancePolicy = async (req: AuthRequest, res: Response) => 
       startDate,
       expiryDate,
       maturityDate,
+      nextPaymentDate,
       intimationDate,
       remindDays = 7,
       vehicleOrAsset,
       notes,
     } = req.body;
 
-    const premiumPaise = rupeesToPaise(premiumAmountRupees);
-    const sumAssuredPaise = sumAssuredRupees ? rupeesToPaise(sumAssuredRupees) : 0;
-
-    const policy = await prisma.insurancePolicy.create({
-      data: {
-        scope,
-        insuranceType,
-        policyName,
-        company,
-        policyNumber,
-        policyHolder: policyHolder || null,
-        nominee: nominee || null,
-        sumAssured: sumAssuredPaise,
-        premiumAmount: premiumPaise,
-        frequency,
-        startDate: startDate ? new Date(startDate) : new Date(),
-        expiryDate: new Date(expiryDate),
-        maturityDate: maturityDate ? new Date(maturityDate) : null,
-        nextPaymentDate: new Date(expiryDate),
-        reminderDays: parseInt(String(remindDays)) || 7,
-        vehicleOrAsset: vehicleOrAsset || null,
-        notes: notes || null,
-        status: 'ACTIVE',
-      },
-    });
-
-    // Automatically create a Reminder notification for premium renewal & intimation
-    const reminderDueDate = intimationDate ? new Date(intimationDate) : new Date(expiryDate);
-    await prisma.reminder.create({
-      data: {
-        title: `Insurance Premium Due: ${policyName} (${company})`,
-        description: `Policy #${policyNumber} renewal premium of ₹${parseFloat(premiumAmountRupees).toLocaleString('en-IN')}. Frequency: ${frequency}.`,
-        dueDate: reminderDueDate,
-        amount: premiumPaise,
-        type: 'INSURANCE_EXPIRY',
-        referenceId: policy.id,
-        remindDays: parseInt(String(remindDays)) || 7,
-      },
-    });
-
-    if (req.user) {
-      await prisma.auditLog.create({
-        data: {
-          userId: req.user.id,
-          userEmail: req.user.email,
-          action: 'INSURANCE_CREATED',
-          entityType: 'INSURANCE',
-          entityId: policy.id,
-          amount: premiumPaise,
-          details: JSON.stringify({
-            policyName: policy.policyName,
-            company: policy.company,
-            policyNumber: policy.policyNumber,
-            scope: policy.scope,
-            premiumRupees: premiumAmountRupees,
-            frequency: policy.frequency,
-          }),
-        },
+    if (!policyName?.trim() || !company?.trim() || !policyNumber?.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Policy name, company provider, and policy number are required.',
       });
     }
 
+    const safeScope = VALID_INSURANCE_SCOPES.has(String(scope)) ? String(scope) : 'BUSINESS';
+    const safeFrequency = VALID_INSURANCE_FREQUENCIES.has(String(frequency)) ? String(frequency) : 'YEARLY';
+    const parsedRemindDays = Math.min(90, Math.max(0, parseInt(String(remindDays), 10) || 0));
+
+    const premiumPaise = rupeesToPaise(premiumAmountRupees);
+    if (!Number.isFinite(premiumPaise) || premiumPaise <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid positive premium amount is required.' });
+    }
+    const sumAssuredPaise = sumAssuredRupees ? Math.max(0, rupeesToPaise(sumAssuredRupees)) : 0;
+
+    const start = startDate ? parseValidDate(startDate, 'start date') : new Date();
+    const end = parseValidDate(expiryDate, 'end/expiry date');
+    if (end < start) {
+      return res.status(400).json({
+        success: false,
+        message: 'Policy end date cannot be earlier than policy start date.',
+      });
+    }
+
+    const maturity = maturityDate ? parseValidDate(maturityDate, 'maturity date') : null;
+
+    let resolvedIntimationDate: Date;
+    let resolvedNextPaymentDate: Date;
+
+    if (nextPaymentDate) {
+      resolvedNextPaymentDate = parseValidDate(nextPaymentDate, 'payment due date');
+      resolvedIntimationDate = intimationDate
+        ? parseValidDate(intimationDate, 'first intimation date')
+        : subtractDays(resolvedNextPaymentDate, parsedRemindDays);
+    } else if (intimationDate) {
+      resolvedIntimationDate = parseValidDate(intimationDate, 'first intimation date');
+      resolvedNextPaymentDate = addDays(resolvedIntimationDate, parsedRemindDays);
+      if (resolvedNextPaymentDate > end) resolvedNextPaymentDate = end;
+    } else {
+      resolvedNextPaymentDate =
+        safeFrequency === 'SINGLE' ? end : advanceDateByInsuranceFrequency(start, safeFrequency);
+      if (resolvedNextPaymentDate > end) resolvedNextPaymentDate = end;
+      resolvedIntimationDate = subtractDays(resolvedNextPaymentDate, parsedRemindDays);
+    }
+
+    const policy = await prisma.$transaction(async (tx) => {
+      const created = await tx.insurancePolicy.create({
+        data: {
+          scope: safeScope,
+          insuranceType: String(insuranceType).trim(),
+          policyName: String(policyName).trim(),
+          company: String(company).trim(),
+          policyNumber: String(policyNumber).trim(),
+          policyHolder: policyHolder ? String(policyHolder).trim() : null,
+          nominee: nominee ? String(nominee).trim() : null,
+          sumAssured: sumAssuredPaise,
+          premiumAmount: premiumPaise,
+          frequency: safeFrequency,
+          startDate: start,
+          expiryDate: end,
+          maturityDate: maturity,
+          nextPaymentDate: resolvedNextPaymentDate,
+          reminderDays: parsedRemindDays,
+          vehicleOrAsset: vehicleOrAsset ? String(vehicleOrAsset).trim() : null,
+          notes: notes ? String(notes).trim() : null,
+          status: 'ACTIVE',
+        },
+      });
+
+      const cycleText = safeFrequency === 'SINGLE' ? 'One-time' : `Recurring (${safeFrequency})`;
+      await tx.reminder.create({
+        data: {
+          title: `Insurance Premium Due: ${created.policyName} (${created.company})`,
+          description: `Policy #${created.policyNumber} premium of ₹${(premiumPaise / 100).toLocaleString('en-IN')}. ${cycleText} until ${end.toLocaleDateString('en-IN')}.`,
+          dueDate: resolvedIntimationDate,
+          amount: premiumPaise,
+          type: 'INSURANCE_EXPIRY',
+          referenceId: created.id,
+          remindDays: parsedRemindDays,
+        },
+      });
+
+      if (req.user) {
+        await tx.auditLog.create({
+          data: {
+            userId: req.user.id,
+            userEmail: req.user.email,
+            action: 'INSURANCE_CREATED',
+            entityType: 'INSURANCE',
+            entityId: created.id,
+            amount: premiumPaise,
+            details: JSON.stringify({
+              policyName: created.policyName,
+              company: created.company,
+              policyNumber: created.policyNumber,
+              scope: created.scope,
+              premiumRupees: premiumAmountRupees,
+              frequency: created.frequency,
+              firstIntimationDate: resolvedIntimationDate.toISOString().split('T')[0],
+              nextPaymentDate: resolvedNextPaymentDate.toISOString().split('T')[0],
+            }),
+          },
+        });
+      }
+
+      return created;
+    });
+
     broadcastEvent('insurance_created', policy);
-    res.status(201).json({ success: true, policy });
+    res.status(201).json({
+      success: true,
+      policy: { ...policy, nextIntimationDate: resolvedIntimationDate },
+    });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
   }
@@ -186,70 +317,128 @@ export const updateInsurancePolicy = async (req: AuthRequest, res: Response) => 
       startDate,
       expiryDate,
       maturityDate,
+      nextPaymentDate,
+      intimationDate,
       remindDays,
       status,
       vehicleOrAsset,
       notes,
     } = req.body;
 
+    const existing = await prisma.insurancePolicy.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Insurance policy not found' });
+    }
+
     const data: any = {};
-    if (scope !== undefined) data.scope = scope;
-    if (insuranceType !== undefined) data.insuranceType = insuranceType;
-    if (policyName !== undefined) data.policyName = policyName;
-    if (company !== undefined) data.company = company;
-    if (policyNumber !== undefined) data.policyNumber = policyNumber;
-    if (policyHolder !== undefined) data.policyHolder = policyHolder || null;
-    if (nominee !== undefined) data.nominee = nominee || null;
-    if (sumAssuredRupees !== undefined) data.sumAssured = rupeesToPaise(sumAssuredRupees);
-    if (premiumAmountRupees !== undefined) data.premiumAmount = rupeesToPaise(premiumAmountRupees);
-    if (frequency !== undefined) data.frequency = frequency;
-    if (startDate !== undefined) data.startDate = new Date(startDate);
-    if (expiryDate !== undefined) {
-      data.expiryDate = new Date(expiryDate);
-      data.nextPaymentDate = new Date(expiryDate);
+    if (scope !== undefined && VALID_INSURANCE_SCOPES.has(String(scope))) data.scope = String(scope);
+    if (insuranceType !== undefined) data.insuranceType = String(insuranceType).trim();
+    if (policyName !== undefined) data.policyName = String(policyName).trim();
+    if (company !== undefined) data.company = String(company).trim();
+    if (policyNumber !== undefined) data.policyNumber = String(policyNumber).trim();
+    if (policyHolder !== undefined) data.policyHolder = policyHolder ? String(policyHolder).trim() : null;
+    if (nominee !== undefined) data.nominee = nominee ? String(nominee).trim() : null;
+    if (sumAssuredRupees !== undefined) data.sumAssured = Math.max(0, rupeesToPaise(sumAssuredRupees));
+    if (premiumAmountRupees !== undefined) {
+      const pPaise = rupeesToPaise(premiumAmountRupees);
+      if (!Number.isFinite(pPaise) || pPaise <= 0) {
+        return res.status(400).json({ success: false, message: 'Premium amount must be positive.' });
+      }
+      data.premiumAmount = pPaise;
     }
-    if (maturityDate !== undefined) data.maturityDate = maturityDate ? new Date(maturityDate) : null;
-    if (remindDays !== undefined) data.reminderDays = parseInt(String(remindDays)) || 7;
-    if (status !== undefined) data.status = status;
-    if (vehicleOrAsset !== undefined) data.vehicleOrAsset = vehicleOrAsset || null;
-    if (notes !== undefined) data.notes = notes || null;
+    if (frequency !== undefined && VALID_INSURANCE_FREQUENCIES.has(String(frequency))) {
+      data.frequency = String(frequency);
+    }
+    if (startDate !== undefined) data.startDate = parseValidDate(startDate, 'start date');
+    if (expiryDate !== undefined) data.expiryDate = parseValidDate(expiryDate, 'end/expiry date');
+    if (maturityDate !== undefined) {
+      data.maturityDate = maturityDate ? parseValidDate(maturityDate, 'maturity date') : null;
+    }
+    if (remindDays !== undefined) {
+      data.reminderDays = Math.min(90, Math.max(0, parseInt(String(remindDays), 10) || 0));
+    }
+    if (status !== undefined) data.status = String(status);
+    if (vehicleOrAsset !== undefined) data.vehicleOrAsset = vehicleOrAsset ? String(vehicleOrAsset).trim() : null;
+    if (notes !== undefined) data.notes = notes ? String(notes).trim() : null;
 
-    const policy = await prisma.insurancePolicy.update({
-      where: { id },
-      data,
+    const effectiveRemindDays = data.reminderDays ?? existing.reminderDays ?? 7;
+    const effectiveEnd = data.expiryDate ?? existing.expiryDate;
+
+    let updatedReminderDate: Date | undefined;
+    if (nextPaymentDate !== undefined && nextPaymentDate) {
+      data.nextPaymentDate = parseValidDate(nextPaymentDate, 'payment due date');
+    } else if (intimationDate !== undefined && intimationDate) {
+      updatedReminderDate = parseValidDate(intimationDate, 'intimation date');
+      const derivedPayment = addDays(updatedReminderDate, effectiveRemindDays);
+      data.nextPaymentDate = derivedPayment > effectiveEnd ? effectiveEnd : derivedPayment;
+    }
+
+    if (!updatedReminderDate && intimationDate) {
+      updatedReminderDate = parseValidDate(intimationDate, 'intimation date');
+    } else if (!updatedReminderDate && data.nextPaymentDate) {
+      updatedReminderDate = subtractDays(data.nextPaymentDate, effectiveRemindDays);
+    }
+
+    const policy = await prisma.$transaction(async (tx) => {
+      const updated = await tx.insurancePolicy.update({
+        where: { id },
+        data,
+      });
+
+      const existingReminder = await tx.reminder.findFirst({
+        where: { referenceId: id, type: 'INSURANCE_EXPIRY' },
+      });
+
+      const reminderPayload: any = {
+        title: `Insurance Premium Due: ${updated.policyName} (${updated.company})`,
+        description: `Policy #${updated.policyNumber} premium of ₹${(updated.premiumAmount / 100).toLocaleString('en-IN')}. ${updated.frequency === 'SINGLE' ? 'One-time' : `Recurring (${updated.frequency})`} until ${updated.expiryDate.toLocaleDateString('en-IN')}.`,
+        amount: updated.premiumAmount,
+        remindDays: effectiveRemindDays,
+      };
+      if (updatedReminderDate) {
+        reminderPayload.dueDate = updatedReminderDate;
+        reminderPayload.isCompleted = false;
+      }
+
+      if (existingReminder) {
+        await tx.reminder.update({
+          where: { id: existingReminder.id },
+          data: reminderPayload,
+        });
+      } else if (updatedReminderDate || updated.nextPaymentDate) {
+        await tx.reminder.create({
+          data: {
+            ...reminderPayload,
+            dueDate: updatedReminderDate || subtractDays(updated.nextPaymentDate || updated.expiryDate, effectiveRemindDays),
+            type: 'INSURANCE_EXPIRY',
+            referenceId: id,
+          },
+        });
+      }
+
+      if (req.user) {
+        await tx.auditLog.create({
+          data: {
+            userId: req.user.id,
+            userEmail: req.user.email,
+            action: 'INSURANCE_UPDATED',
+            entityType: 'INSURANCE',
+            entityId: updated.id,
+            amount: updated.premiumAmount,
+            details: JSON.stringify({
+              policyName: updated.policyName,
+              company: updated.company,
+              policyNumber: updated.policyNumber,
+              scope: updated.scope,
+              status: updated.status,
+              frequency: updated.frequency,
+            }),
+          },
+        });
+      }
+
+      return updated;
     });
-
-    // Update associated reminders if exists
-    if (data.expiryDate || data.premiumAmount || data.policyName) {
-      await prisma.reminder.updateMany({
-        where: { referenceId: id },
-        data: {
-          title: `Insurance Premium Due: ${policy.policyName} (${policy.company})`,
-          dueDate: policy.expiryDate,
-          amount: policy.premiumAmount,
-        },
-      });
-    }
-
-    if (req.user) {
-      await prisma.auditLog.create({
-        data: {
-          userId: req.user.id,
-          userEmail: req.user.email,
-          action: 'INSURANCE_UPDATED',
-          entityType: 'INSURANCE',
-          entityId: policy.id,
-          amount: policy.premiumAmount,
-          details: JSON.stringify({
-            policyName: policy.policyName,
-            company: policy.company,
-            policyNumber: policy.policyNumber,
-            scope: policy.scope,
-            status: policy.status,
-          }),
-        },
-      });
-    }
 
     broadcastEvent('insurance_updated', policy);
     res.json({ success: true, policy });
@@ -364,32 +553,60 @@ export const payInsurancePremium = async (req: AuthRequest, res: Response) => {
         });
       }
 
-      // Advance next renewal date based on frequency unless SINGLE
+      // Advance next payment & intimation reminder cycle while preserving policy expiryDate
       let updatedPolicy = policy;
       if (advanceCycle && policy.frequency !== 'SINGLE') {
-        const nextDue = new Date(policy.expiryDate);
-        if (policy.frequency === 'MONTHLY') nextDue.setMonth(nextDue.getMonth() + 1);
-        else if (policy.frequency === 'TWO_MONTHS') nextDue.setMonth(nextDue.getMonth() + 2);
-        else if (policy.frequency === 'QUARTERLY') nextDue.setMonth(nextDue.getMonth() + 3);
-        else if (policy.frequency === 'HALF_YEARLY') nextDue.setMonth(nextDue.getMonth() + 6);
-        else nextDue.setFullYear(nextDue.getFullYear() + 1);
-
-        updatedPolicy = await tx.insurancePolicy.update({
-          where: { id },
-          data: {
-            expiryDate: nextDue,
-            nextPaymentDate: nextDue,
-            status: 'ACTIVE',
-          },
-        });
-
-        await tx.reminder.updateMany({
+        const currentDue = policy.nextPaymentDate || policy.expiryDate;
+        const nextPayment = advanceDateByInsuranceFrequency(new Date(currentDue), policy.frequency);
+        const existingReminder = await tx.reminder.findFirst({
           where: { referenceId: id, type: 'INSURANCE_EXPIRY' },
-          data: {
-            dueDate: nextDue,
-            isCompleted: false,
-          },
         });
+        const nextIntimation = existingReminder
+          ? advanceDateByInsuranceFrequency(new Date(existingReminder.dueDate), policy.frequency)
+          : subtractDays(nextPayment, policy.reminderDays || 7);
+
+        const withinPolicyTerm = nextPayment <= new Date(policy.expiryDate);
+
+        if (withinPolicyTerm) {
+          updatedPolicy = await tx.insurancePolicy.update({
+            where: { id },
+            data: {
+              nextPaymentDate: nextPayment,
+              status: 'ACTIVE',
+            },
+          });
+
+          if (existingReminder) {
+            await tx.reminder.update({
+              where: { id: existingReminder.id },
+              data: {
+                dueDate: nextIntimation,
+                isCompleted: false,
+              },
+            });
+          } else {
+            await tx.reminder.create({
+              data: {
+                title: `Insurance Premium Due: ${policy.policyName} (${policy.company})`,
+                description: `Policy #${policy.policyNumber} recurring premium (${policy.frequency}) until ${new Date(policy.expiryDate).toLocaleDateString('en-IN')}.`,
+                dueDate: nextIntimation,
+                amount: policy.premiumAmount,
+                type: 'INSURANCE_EXPIRY',
+                referenceId: id,
+                remindDays: policy.reminderDays || 7,
+              },
+            });
+          }
+        } else {
+          updatedPolicy = await tx.insurancePolicy.update({
+            where: { id },
+            data: { status: 'COMPLETED' },
+          });
+          await tx.reminder.updateMany({
+            where: { referenceId: id, type: 'INSURANCE_EXPIRY' },
+            data: { isCompleted: true },
+          });
+        }
       } else if (policy.frequency === 'SINGLE') {
         updatedPolicy = await tx.insurancePolicy.update({
           where: { id },
@@ -469,6 +686,45 @@ export const createReminder = async (req: AuthRequest, res: Response) => {
 export const completeReminder = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const existing = await prisma.reminder.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Reminder not found' });
+    }
+
+    // If this is a recurring insurance reminder, automatically advance to the next cycle until policy expiryDate
+    if (existing.type === 'INSURANCE_EXPIRY' && existing.referenceId) {
+      const policy = await prisma.insurancePolicy.findUnique({ where: { id: existing.referenceId } });
+      if (policy && policy.status === 'ACTIVE' && policy.frequency !== 'SINGLE') {
+        const currentPayment = policy.nextPaymentDate || policy.expiryDate;
+        const nextPayment = advanceDateByInsuranceFrequency(new Date(currentPayment), policy.frequency);
+        const nextIntimation = advanceDateByInsuranceFrequency(new Date(existing.dueDate), policy.frequency);
+
+        if (nextPayment <= new Date(policy.expiryDate)) {
+          const updatedReminder = await prisma.$transaction(async (tx) => {
+            await tx.insurancePolicy.update({
+              where: { id: policy.id },
+              data: { nextPaymentDate: nextPayment },
+            });
+            return tx.reminder.update({
+              where: { id },
+              data: {
+                dueDate: nextIntimation,
+                isCompleted: false,
+              },
+            });
+          });
+          broadcastEvent('insurance_updated', { id: policy.id });
+          return res.json({
+            success: true,
+            rescheduled: true,
+            nextDueDate: nextIntimation,
+            message: `Current cycle done! Next recurring reminder auto-scheduled for ${nextIntimation.toLocaleDateString('en-IN')}.`,
+            reminder: updatedReminder,
+          });
+        }
+      }
+    }
+
     const reminder = await prisma.reminder.update({
       where: { id },
       data: { isCompleted: true },
