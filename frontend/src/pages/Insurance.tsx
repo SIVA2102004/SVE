@@ -506,7 +506,7 @@ const Insurance: React.FC = () => {
       : 0;
 
   return (
-    <div className="max-w-7xl mx-auto flex flex-col gap-3 md:h-[calc(100vh-3rem)] lg:h-[calc(100vh-4rem)]">
+    <div className="max-w-7xl mx-auto flex flex-col gap-3 md:h-[calc(100vh-2.5rem)]">
       {/* Top Banner (Compact) */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-white px-4 py-3 rounded-2xl border border-slate-200/80 shadow-sm">
         <div>
