@@ -64,7 +64,7 @@ const Layout: React.FC = () => {
     { name: 'Dealers (Pay)', path: '/dealers', icon: Building2, roles: ['OWNER', 'MANAGER', 'STAFF'] },
     { name: 'Expenses', path: '/expenses', icon: TrendingDown, roles: ['OWNER', 'MANAGER', 'STAFF'] },
     { name: 'Staff & Salaries', path: '/staff', icon: UserCheck, roles: ['OWNER', 'MANAGER'] },
-    { name: 'Insurance (14)', path: '/insurance', icon: Shield, roles: ['OWNER', 'MANAGER'] },
+    { name: 'Insurance', path: '/insurance', icon: Shield, roles: ['OWNER', 'MANAGER'] },
     { name: 'Loans & EMIs', path: '/loans', icon: CreditCard, roles: ['OWNER', 'MANAGER'] },
     { name: 'Chit Funds', path: '/chits', icon: Coins, roles: ['OWNER', 'MANAGER'] },
     { name: 'Personal Income', path: '/personal-income', icon: Wallet, roles: ['OWNER', 'MANAGER'] },
