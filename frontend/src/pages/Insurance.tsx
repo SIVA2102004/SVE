@@ -791,11 +791,13 @@ const Insurance: React.FC = () => {
                   <input
                     type="number"
                     step="any"
+                    inputMode="decimal"
                     required
                     placeholder="e.g. 18500"
                     value={premiumAmountRupees}
                     onChange={(e) => setPremiumAmountRupees(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-brand-500"
+                    onWheel={(e) => e.currentTarget.blur()}
+                    className="no-spinner w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-brand-500"
                   />
                 </div>
                 <div>
@@ -824,10 +826,12 @@ const Insurance: React.FC = () => {
                 <input
                   type="number"
                   step="any"
+                  inputMode="decimal"
                   placeholder="e.g. 1000000"
                   value={sumAssuredRupees}
                   onChange={(e) => setSumAssuredRupees(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-brand-500"
+                  onWheel={(e) => e.currentTarget.blur()}
+                  className="no-spinner w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-brand-500"
                 />
               </div>
 
