@@ -693,6 +693,12 @@ export const payChitInstallment = async (req: AuthRequest, res: Response) => {
         });
       }
 
+      // Check if a transaction already linked to this chitInstallmentId (unique constraint on partial payments)
+      const existingInstallmentTx = await tx.transaction.findUnique({
+        where: { chitInstallmentId: inst!.id },
+        select: { id: true },
+      });
+
       // Create transaction record
       await tx.transaction.create({
         data: {
@@ -700,13 +706,14 @@ export const payChitInstallment = async (req: AuthRequest, res: Response) => {
           type: 'CHIT_CONTRIBUTION',
           category: 'Chit Contribution',
           amount: amountPaise,
+          date: paidDate ? new Date(paidDate) : new Date(),
           paymentMethod,
           paymentMethodAccountId: paymentAccountId || null,
           reference: upiTransactionId || null,
           source: 'Account',
           destination: chit.chitCompany,
           description: `Chit Installment #${targetMonth} for ${chit.chitName}`,
-          chitInstallmentId: inst!.id,
+          chitInstallmentId: existingInstallmentTx ? null : inst!.id,
           createdById: req.user!.id,
         },
       });
@@ -717,8 +724,12 @@ export const payChitInstallment = async (req: AuthRequest, res: Response) => {
     const refreshed = await prisma.chitScheme.findUnique({
       where: { id: chitId },
       include: {
-        installments: { orderBy: { monthNumber: 'asc' } },
+        installments: {
+          orderBy: { monthNumber: 'asc' },
+          include: { paymentLogs: { orderBy: { paidDate: 'desc' } } },
+        },
         auctions: { orderBy: { auctionMonth: 'asc' } },
+        paymentLogs: { orderBy: { paidDate: 'desc' }, take: 50 },
       },
     });
 
@@ -801,8 +812,12 @@ export const updateChitInstallment = async (req: AuthRequest, res: Response) => 
     const refreshedChit = await prisma.chitScheme.findUnique({
       where: { id: existing.chitSchemeId },
       include: {
-        installments: { orderBy: { monthNumber: 'asc' } },
+        installments: {
+          orderBy: { monthNumber: 'asc' },
+          include: { paymentLogs: { orderBy: { paidDate: 'desc' } } },
+        },
         auctions: { orderBy: { auctionMonth: 'asc' } },
+        paymentLogs: { orderBy: { paidDate: 'desc' }, take: 50 },
       },
     });
 
@@ -859,8 +874,12 @@ export const revertChitPayment = async (req: AuthRequest, res: Response) => {
     const refreshedChit = await prisma.chitScheme.findUnique({
       where: { id: existing.chitSchemeId },
       include: {
-        installments: { orderBy: { monthNumber: 'asc' } },
+        installments: {
+          orderBy: { monthNumber: 'asc' },
+          include: { paymentLogs: { orderBy: { paidDate: 'desc' } } },
+        },
         auctions: { orderBy: { auctionMonth: 'asc' } },
+        paymentLogs: { orderBy: { paidDate: 'desc' }, take: 50 },
       },
     });
 

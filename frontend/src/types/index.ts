@@ -29,6 +29,7 @@ export interface Customer {
   totalReceived: number;
   pendingBalance: number;
   receivables?: Receivable[];
+  payments?: any[];
 }
 
 export interface Receivable {
@@ -38,6 +39,7 @@ export interface Receivable {
   invoiceNo?: string;
   invoiceNumber?: string;
   description: string;
+  notes?: string | null;
   totalAmount: number;
   paidAmount: number;
   pendingBalance: number;

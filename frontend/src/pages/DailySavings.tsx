@@ -17,6 +17,7 @@ import {
   AlertCircle,
   PiggyBank,
   ArrowUpRight,
+  Download,
 } from 'lucide-react';
 
 interface DailySavingsEntry {
@@ -339,10 +340,12 @@ const DailySavings: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex items-center space-x-4 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
             <div className="flex items-center space-x-1.5">
               <span className="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span>
-              <span className="text-slate-600">Collected</span>
+              <span className="text-slate-600">
+                Collected ({entries.filter((e) => e.status === 'COLLECTED').length}/{daysInMonth})
+              </span>
             </div>
             <div className="flex items-center space-x-1.5">
               <span className="w-3 h-3 rounded-full bg-amber-400 inline-block"></span>
@@ -350,8 +353,30 @@ const DailySavings: React.FC = () => {
             </div>
             <div className="flex items-center space-x-1.5">
               <span className="w-3 h-3 rounded-full bg-slate-300 inline-block"></span>
-              <span className="text-slate-600">Skipped</span>
+              <span className="text-slate-600">
+                Skipped ({entries.filter((e) => e.status === 'SKIPPED').length})
+              </span>
             </div>
+            <button
+              onClick={() => {
+                let csv = `Date,Status,Amount (INR),Notes\n`;
+                entries.forEach((e) => {
+                  csv += `${new Date(e.date).toISOString().split('T')[0]},${e.status},${e.amount / 100},${(e.notes || '').replace(/,/g, ' ')}\n`;
+                });
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.setAttribute('download', `SVE_Daily_Savings_${currentYear}_${currentMonth}.csv`);
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+              }}
+              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold flex items-center space-x-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
+            </button>
           </div>
         </div>
 

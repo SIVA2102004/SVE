@@ -3,6 +3,57 @@ import { prisma } from '../utils/prisma.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { rupeesToPaise } from '../utils/currency.js';
 import { broadcastEvent } from '../websocket/socket.js';
+import { getNextDayOfWeekDate } from '../utils/date.js';
+
+/**
+ * Syncs or clears a CUSTOMER_DUE weekly collection reminder based on pendingBalance & weeklyReminderDay
+ */
+export async function syncCustomerReminder(
+  customerId: string,
+  customerName: string,
+  weeklyReminderDay?: string | null,
+  pendingBalancePaise: number = 0
+) {
+  if (pendingBalancePaise <= 0 || !weeklyReminderDay) {
+    await prisma.reminder.deleteMany({
+      where: { referenceId: customerId, type: 'CUSTOMER_DUE' },
+    });
+    return;
+  }
+
+  const reminderDueDate = getNextDayOfWeekDate(weeklyReminderDay);
+  const desc = `[TO RECEIVE] Weekly follow-up every ${weeklyReminderDay}. Pending due: ₹${(pendingBalancePaise / 100).toLocaleString('en-IN')}`;
+
+  const existing = await prisma.reminder.findFirst({
+    where: { referenceId: customerId, type: 'CUSTOMER_DUE' },
+  });
+
+  if (existing) {
+    await prisma.reminder.update({
+      where: { id: existing.id },
+      data: {
+        title: `Receivable Due: ${customerName}`,
+        description: desc,
+        dueDate: reminderDueDate,
+        amount: pendingBalancePaise,
+        isCompleted: false,
+      },
+    });
+  } else {
+    await prisma.reminder.create({
+      data: {
+        title: `Receivable Due: ${customerName}`,
+        description: desc,
+        dueDate: reminderDueDate,
+        amount: pendingBalancePaise,
+        type: 'CUSTOMER_DUE',
+        referenceId: customerId,
+        remindDays: 1,
+        isCompleted: false,
+      },
+    });
+  }
+}
 
 export const getCustomers = async (req: AuthRequest, res: Response) => {
   try {
@@ -30,7 +81,7 @@ export const getCustomers = async (req: AuthRequest, res: Response) => {
         },
         payments: {
           orderBy: { date: 'desc' },
-          take: 5,
+          take: 50,
         },
       },
     });
@@ -106,6 +157,13 @@ export const createCustomer = async (req: AuthRequest, res: Response) => {
       return newCust;
     });
 
+    await syncCustomerReminder(
+      customer.id,
+      customer.name,
+      customer.weeklyReminderDay,
+      customer.pendingBalance
+    ).catch((e) => console.warn('syncCustomerReminder failed:', e.message));
+
     broadcastEvent('customer_updated', { customerId: customer.id });
     res.status(201).json({ success: true, customer });
   } catch (error: any) {
@@ -170,6 +228,16 @@ export const createCustomerReceivable = async (req: AuthRequest, res: Response) 
 
       return newRec;
     });
+
+    const updatedCustAfterRec = await prisma.customer.findUnique({ where: { id: customerId } });
+    if (updatedCustAfterRec) {
+      await syncCustomerReminder(
+        updatedCustAfterRec.id,
+        updatedCustAfterRec.name,
+        updatedCustAfterRec.weeklyReminderDay,
+        updatedCustAfterRec.pendingBalance
+      ).catch((e) => console.warn('syncCustomerReminder failed:', e.message));
+    }
 
     broadcastEvent('receivable_created', { customerId, receivableId: receivable.id });
     res.status(201).json({ success: true, receivable });
@@ -318,8 +386,15 @@ export const recordCustomerPayment = async (req: AuthRequest, res: Response) => 
         },
       });
 
-      return { payment, transaction, receiptNumber };
+      return { payment, transaction, receiptNumber, updatedPendingBalance: newPending, customerName: customer.name, weeklyReminderDay: customer.weeklyReminderDay };
     });
+
+    await syncCustomerReminder(
+      customerId,
+      result.customerName,
+      result.weeklyReminderDay,
+      result.updatedPendingBalance
+    ).catch((e) => console.warn('syncCustomerReminder failed:', e.message));
 
     broadcastEvent('payment_recorded', {
       type: 'CUSTOMER_PAYMENT',
@@ -383,6 +458,13 @@ export const updateCustomer = async (req: AuthRequest, res: Response) => {
       data: updateData,
     });
 
+    await syncCustomerReminder(
+      updated.id,
+      updated.name,
+      updated.weeklyReminderDay,
+      updated.pendingBalance
+    ).catch((e) => console.warn('syncCustomerReminder failed:', e.message));
+
     broadcastEvent('customer_updated', { customerId: updated.id });
     res.json({ success: true, message: 'Customer updated successfully', customer: updated });
   } catch (error: any) {
@@ -399,6 +481,7 @@ export const deleteCustomer = async (req: AuthRequest, res: Response) => {
     }
 
     await prisma.$transaction(async (tx) => {
+      await tx.reminder.deleteMany({ where: { referenceId: customerId, type: 'CUSTOMER_DUE' } });
       await tx.receivable.deleteMany({ where: { customerId } });
       await tx.payment.deleteMany({ where: { customerId } });
       await tx.customer.delete({ where: { id: customerId } });

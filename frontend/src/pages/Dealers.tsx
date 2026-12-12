@@ -19,6 +19,7 @@ import {
   History,
   FileText,
   CheckCircle2,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 const Dealers: React.FC = () => {
@@ -30,6 +31,7 @@ const Dealers: React.FC = () => {
   const [paymentModalDealer, setPaymentModalDealer] = useState<Dealer | null>(null);
   const [billModalDealer, setBillModalDealer] = useState<Dealer | null>(null);
   const [logModalDealer, setLogModalDealer] = useState<Dealer | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PAYABLE' | 'CLEARED'>('ALL');
 
   // Edit Dealer Form
   const [editName, setEditName] = useState('');
@@ -306,12 +308,36 @@ const Dealers: React.FC = () => {
     }
   };
 
-  const filtered = dealers.filter(
-    (d) =>
+  const filtered = dealers.filter((d) => {
+    const matchesSearch =
       d.name.toLowerCase().includes(search.toLowerCase()) ||
       d.phone.includes(search) ||
-      (d.gstin && d.gstin.toLowerCase().includes(search.toLowerCase()))
-  );
+      (d.gstin && d.gstin.toLowerCase().includes(search.toLowerCase()));
+    if (!matchesSearch) return false;
+    if (statusFilter === 'PAYABLE') return d.pendingBalance > 0;
+    if (statusFilter === 'CLEARED') return d.pendingBalance <= 0;
+    return true;
+  });
+
+  const totalBilledDealers = dealers.reduce((s, d) => s + (d.totalPayable || 0), 0);
+  const totalPaidDealers = dealers.reduce((s, d) => s + (d.totalPaid || 0), 0);
+  const totalPendingDealers = dealers.reduce((s, d) => s + (d.pendingBalance || 0), 0);
+
+  const exportDealersCSV = () => {
+    if (filtered.length === 0) return alert('No dealers to export');
+    let csv = 'Name,Company,Phone,Total Billed (INR),Total Paid (INR),Pending Payable (INR),Visit Day\n';
+    filtered.forEach((d) => {
+      csv += `${d.name.replace(/,/g, ' ')},${(d.companyName || '').replace(/,/g, ' ')},${d.phone},${(d.totalPayable || 0) / 100},${(d.totalPaid || 0) / 100},${(d.pendingBalance || 0) / 100},${d.collectionDay || ''}\n`;
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `SVE_Dealers_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -325,6 +351,13 @@ const Dealers: React.FC = () => {
         </div>
         <div className="flex items-center space-x-2">
           <button
+            onClick={exportDealersCSV}
+            className="flex items-center space-x-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>CSV</span>
+          </button>
+          <button
             onClick={() => setNewDealerModal(true)}
             className="flex items-center space-x-1.5 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md transition-all"
           >
@@ -334,9 +367,25 @@ const Dealers: React.FC = () => {
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
-        <div className="relative">
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+          <span className="text-[10px] font-bold uppercase text-slate-400">Total Bills Received</span>
+          <p className="text-lg font-black text-slate-800 mt-0.5">{formatINR(totalBilledDealers)}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-xs">
+          <span className="text-[10px] font-bold uppercase text-emerald-700">Total Paid to Suppliers</span>
+          <p className="text-lg font-black text-emerald-600 mt-0.5">{formatINR(totalPaidDealers)}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-rose-200/80 shadow-xs">
+          <span className="text-[10px] font-bold uppercase text-rose-700">Total Pending Payable</span>
+          <p className="text-lg font-black text-rose-600 mt-0.5">{formatINR(totalPendingDealers)}</p>
+        </div>
+      </div>
+
+      {/* Search & Status Filter */}
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="relative flex-1">
           <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
           <input
             type="text"
@@ -345,6 +394,19 @@ const Dealers: React.FC = () => {
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
+        </div>
+        <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
+          {(['ALL', 'PAYABLE', 'CLEARED'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setStatusFilter(tab)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {tab === 'ALL' ? `All (${dealers.length})` : tab === 'PAYABLE' ? 'Pending Payable' : 'Cleared'}
+            </button>
+          ))}
         </div>
       </div>
 

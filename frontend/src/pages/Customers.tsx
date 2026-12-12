@@ -20,6 +20,8 @@ import {
   Upload,
   Calendar,
   ExternalLink,
+  History,
+  FileSpreadsheet,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -33,6 +35,8 @@ const Customers: React.FC = () => {
   const [editModalCust, setEditModalCust] = useState<Customer | null>(null);
   const [paymentModalCust, setPaymentModalCust] = useState<Customer | null>(null);
   const [billModalCust, setBillModalCust] = useState<Customer | null>(null);
+  const [logModalCust, setLogModalCust] = useState<Customer | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'CLEARED'>('ALL');
 
   // Edit Customer Form
   const [editName, setEditName] = useState('');
@@ -301,12 +305,36 @@ const Customers: React.FC = () => {
     window.open(url, '_blank');
   };
 
-  const filtered = customers.filter(
-    (c) =>
+  const filtered = customers.filter((c) => {
+    const matchesSearch =
       c.name.toLowerCase().includes(search.toLowerCase()) ||
       c.phone.includes(search) ||
-      (c.address && c.address.toLowerCase().includes(search.toLowerCase()))
-  );
+      (c.address && c.address.toLowerCase().includes(search.toLowerCase()));
+    if (!matchesSearch) return false;
+    if (statusFilter === 'PENDING') return c.pendingBalance > 0;
+    if (statusFilter === 'CLEARED') return c.pendingBalance <= 0;
+    return true;
+  });
+
+  const totalPendingReceivable = customers.reduce((s, c) => s + (c.pendingBalance || 0), 0);
+  const totalCollectedAll = customers.reduce((s, c) => s + (c.totalReceived || 0), 0);
+  const totalBilledAll = customers.reduce((s, c) => s + (c.totalReceivable || 0), 0);
+
+  const exportCustomersCSV = () => {
+    if (filtered.length === 0) return alert('No customers to export');
+    let csv = 'Name,Phone,Total Billed (INR),Total Received (INR),Pending Balance (INR),Reminder Day\n';
+    filtered.forEach((c) => {
+      csv += `${c.name.replace(/,/g, ' ')},${c.phone},${(c.totalReceivable || 0) / 100},${(c.totalReceived || 0) / 100},${(c.pendingBalance || 0) / 100},${c.weeklyReminderDay || ''}\n`;
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `SVE_Customers_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -320,6 +348,13 @@ const Customers: React.FC = () => {
         </div>
         <div className="flex items-center space-x-2">
           <button
+            onClick={exportCustomersCSV}
+            className="flex items-center space-x-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>CSV</span>
+          </button>
+          <button
             onClick={() => setNewCustModal(true)}
             className="flex items-center space-x-1.5 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md transition-all"
           >
@@ -329,9 +364,25 @@ const Customers: React.FC = () => {
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
-        <div className="relative">
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+          <span className="text-[10px] font-bold uppercase text-slate-400">Total Billed</span>
+          <p className="text-lg font-black text-slate-800 mt-0.5">{formatINR(totalBilledAll)}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-xs">
+          <span className="text-[10px] font-bold uppercase text-emerald-700">Total Collected</span>
+          <p className="text-lg font-black text-emerald-600 mt-0.5">{formatINR(totalCollectedAll)}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-rose-200/80 shadow-xs">
+          <span className="text-[10px] font-bold uppercase text-rose-700">Total Pending Receivable</span>
+          <p className="text-lg font-black text-rose-600 mt-0.5">{formatINR(totalPendingReceivable)}</p>
+        </div>
+      </div>
+
+      {/* Search & Status Filter */}
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="relative flex-1">
           <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
           <input
             type="text"
@@ -340,6 +391,19 @@ const Customers: React.FC = () => {
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
+        </div>
+        <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
+          {(['ALL', 'PENDING', 'CLEARED'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setStatusFilter(tab)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {tab === 'ALL' ? `All (${customers.length})` : tab === 'PENDING' ? 'Pending Due' : 'Cleared'}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -416,6 +480,20 @@ const Customers: React.FC = () => {
                     <span className="text-[10px] uppercase font-bold text-emerald-600">Pending Due</span>
                     <p className="text-sm font-black text-rose-600">{formatINR(cust.pendingBalance)}</p>
                   </div>
+                </div>
+
+                {/* View Log Link */}
+                <div className="mt-2.5 flex items-center justify-between px-1">
+                  <span className="text-[11px] text-slate-400 font-medium">
+                    {(cust.payments?.length || 0)} payment(s) • {(cust.receivables?.length || 0)} bill(s)
+                  </span>
+                  <button
+                    onClick={() => setLogModalCust(cust)}
+                    className="text-[11px] font-bold text-brand-600 hover:text-brand-700 hover:underline flex items-center space-x-1"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>View Log</span>
+                  </button>
                 </div>
               </div>
 
@@ -941,6 +1019,135 @@ const Customers: React.FC = () => {
               <button
                 onClick={() => setQrModalCust(null)}
                 className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOMER BILLS & PAYMENTS LOG MODAL */}
+      {logModalCust && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/70 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
+                  <History className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-slate-800">{logModalCust.name} — Payment & Bill Log</h3>
+                  <p className="text-xs text-slate-500">{logModalCust.phone}</p>
+                </div>
+              </div>
+              <button onClick={() => setLogModalCust(null)} className="p-1 text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-100 grid grid-cols-3 gap-2 text-xs text-center">
+              <div className="p-2 bg-white rounded-xl border border-slate-200">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Billed</span>
+                <span className="font-bold text-slate-800">{formatINR(logModalCust.totalReceivable)}</span>
+              </div>
+              <div className="p-2 bg-white rounded-xl border border-slate-200">
+                <span className="text-[10px] uppercase font-bold text-emerald-600 block">Received</span>
+                <span className="font-bold text-emerald-600">{formatINR(logModalCust.totalReceived || 0)}</span>
+              </div>
+              <div className="p-2 bg-white rounded-xl border border-slate-200">
+                <span className="text-[10px] uppercase font-bold text-rose-600 block">Pending Due</span>
+                <span className="font-black text-rose-600">{formatINR(logModalCust.pendingBalance)}</span>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-5">
+              {/* Payments Received */}
+              <div>
+                <h4 className="font-bold text-xs uppercase tracking-wider text-slate-600 mb-2">
+                  Payments Received ({logModalCust.payments?.length || 0})
+                </h4>
+                {!logModalCust.payments || logModalCust.payments.length === 0 ? (
+                  <p className="text-xs text-slate-400 bg-slate-50 p-4 rounded-xl text-center">
+                    No payments recorded from this customer yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {logModalCust.payments.map((p: any) => (
+                      <div key={p.id} className="p-3 bg-emerald-50/40 border border-emerald-100 rounded-xl flex items-center justify-between text-xs">
+                        <div>
+                          <div className="font-bold text-slate-800">
+                            {p.receiptNumber} • <span className="text-emerald-700">{p.paymentMethod}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {formatDate(p.date)} {p.notes ? `— ${p.notes}` : ''}
+                          </div>
+                        </div>
+                        <span className="font-black text-emerald-700 text-sm">+{formatINR(p.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Bills / Receivables */}
+              <div>
+                <h4 className="font-bold text-xs uppercase tracking-wider text-slate-600 mb-2">
+                  Customer Bills ({logModalCust.receivables?.length || 0})
+                </h4>
+                {!logModalCust.receivables || logModalCust.receivables.length === 0 ? (
+                  <p className="text-xs text-slate-400 bg-slate-50 p-4 rounded-xl text-center">No bills recorded yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {logModalCust.receivables.map((b: any) => {
+                      const proofUrl = b.receiptUrl
+                        ? b.receiptUrl.startsWith('http')
+                          ? b.receiptUrl
+                          : `https://sve-filx.onrender.com${b.receiptUrl}`
+                        : null;
+                      return (
+                        <div key={b.id} className="p-3 bg-slate-50 border border-slate-200/80 rounded-xl flex items-center justify-between text-xs">
+                          <div>
+                            <div className="font-bold text-slate-800">
+                              {b.invoiceNumber || b.invoiceNo || 'Invoice'}{' '}
+                              <span className="px-1.5 py-0.5 rounded bg-slate-200 text-[10px] font-bold text-slate-700 ml-1">
+                                {b.status}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {b.notes || b.description || 'Bill'} {b.dueDate ? `• Due ${formatDate(b.dueDate)}` : ''}
+                            </div>
+                            {proofUrl && (
+                              <a
+                                href={proofUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center space-x-1 text-[11px] font-bold text-brand-600 hover:underline mt-1"
+                              >
+                                <FileText className="w-3 h-3" />
+                                <span>View Bill Document</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                          <div className="text-right">
+                            <span className="font-black text-slate-800 block">{formatINR(b.totalAmount)}</span>
+                            <span className="text-[10px] text-rose-600 font-bold">
+                              Due: {formatINR(b.pendingAmount ?? b.pendingBalance ?? 0)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50 border-t border-slate-100 text-right">
+              <button
+                onClick={() => setLogModalCust(null)}
+                className="py-1.5 px-4 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-xl text-xs"
               >
                 Close
               </button>
