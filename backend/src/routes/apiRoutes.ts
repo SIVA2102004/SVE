@@ -57,6 +57,7 @@ import {
   getInsurancePolicies,
   createInsurancePolicy,
   updateInsurancePolicy,
+  catchUpPre2027InsurancePolicies,
   deleteInsurancePolicy,
   payInsurancePremium,
   getPersonalIncomes,
@@ -176,6 +177,7 @@ router.post('/staff/attendance-timer-check', requireRoles('OWNER', 'MANAGER'), r
 
 // 7. Insurance & Reminders
 router.get('/insurance', getInsurancePolicies as any);
+router.post('/insurance/catchup-pre-2027', requireRoles('OWNER', 'MANAGER'), catchUpPre2027InsurancePolicies as any);
 router.post('/insurance', requireRoles('OWNER', 'MANAGER'), createInsurancePolicy as any);
 router.put('/insurance/:id', requireRoles('OWNER', 'MANAGER'), updateInsurancePolicy as any);
 router.patch('/insurance/:id', requireRoles('OWNER', 'MANAGER'), updateInsurancePolicy as any);

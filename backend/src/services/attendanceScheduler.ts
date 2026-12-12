@@ -3,7 +3,10 @@ import { prisma } from '../utils/prisma.js';
 import { getTodayIST, isPast930AmIST, isPast1230PmIST, getNextDayOfWeekDate } from '../utils/date.js';
 import { broadcastEvent } from '../websocket/socket.js';
 import { syncDealerReminder } from '../controllers/dealerController.js';
-import { advanceDateByInsuranceFrequency } from '../controllers/miscController.js';
+import {
+  INSURANCE_MANUAL_TRACKING_START,
+  resolvePre2027InsuranceSchedule,
+} from '../controllers/miscController.js';
 
 /**
  * Executes the 9:30 AM Auto-Absent check for any unmarked staff.
@@ -222,56 +225,47 @@ export const initAttendanceScheduler = () => {
           }
         }
 
-        // Auto-roll over recurring Insurance Policy reminders when payment cycle date has passed
-        const activePolicies = await prisma.insurancePolicy.findMany({
+        // Auto-catchup pre-2027 historical Insurance Policy cycles up to 31/12/2026 ONLY.
+        // Starting 01/01/2027 onward, users manually mark each cycle as paid or leave overdue.
+        const historicalPolicies = await prisma.insurancePolicy.findMany({
           where: {
             status: 'ACTIVE',
-            frequency: { not: 'SINGLE' },
-            nextPaymentDate: { lt: todayIST },
+            nextPaymentDate: { lt: INSURANCE_MANUAL_TRACKING_START },
           },
         });
 
-        for (const policy of activePolicies) {
-          let nextPayment = new Date(policy.nextPaymentDate || policy.expiryDate);
-          const policyEnd = new Date(policy.expiryDate);
-
+        for (const policy of historicalPolicies) {
+          const initialDue = new Date(policy.nextPaymentDate || policy.expiryDate);
           const existingReminder = await prisma.reminder.findFirst({
             where: { referenceId: policy.id, type: 'INSURANCE_EXPIRY' },
           });
-          let nextIntimation = existingReminder
+          const initialIntimation = existingReminder
             ? new Date(existingReminder.dueDate)
-            : new Date(nextPayment.getTime() - (policy.reminderDays || 7) * 86400000);
+            : new Date(initialDue.getTime() - (policy.reminderDays || 7) * 86400000);
 
-          // Advance forward until reaching current/upcoming cycle (capped safely at 60 iterations)
-          let safety = 0;
-          while (nextPayment < todayIST && safety < 60) {
-            nextPayment = advanceDateByInsuranceFrequency(nextPayment, policy.frequency);
-            nextIntimation = advanceDateByInsuranceFrequency(nextIntimation, policy.frequency);
-            safety++;
-          }
+          const schedule = resolvePre2027InsuranceSchedule({
+            frequency: policy.frequency,
+            expiryDate: new Date(policy.expiryDate),
+            initialPaymentDate: initialDue,
+            initialIntimationDate: initialIntimation,
+          });
 
-          if (nextPayment <= policyEnd) {
-            await prisma.insurancePolicy.update({
-              where: { id: policy.id },
-              data: { nextPaymentDate: nextPayment },
+          await prisma.insurancePolicy.update({
+            where: { id: policy.id },
+            data: {
+              nextPaymentDate: schedule.nextPaymentDate,
+              status: schedule.status,
+            },
+          });
+
+          if (existingReminder) {
+            await prisma.reminder.update({
+              where: { id: existingReminder.id },
+              data: {
+                dueDate: schedule.nextIntimationDate,
+                isCompleted: schedule.reminderCompleted,
+              },
             });
-            if (existingReminder) {
-              await prisma.reminder.update({
-                where: { id: existingReminder.id },
-                data: { dueDate: nextIntimation, isCompleted: false },
-              });
-            }
-          } else {
-            await prisma.insurancePolicy.update({
-              where: { id: policy.id },
-              data: { status: 'COMPLETED' },
-            });
-            if (existingReminder) {
-              await prisma.reminder.update({
-                where: { id: existingReminder.id },
-                data: { isCompleted: true },
-              });
-            }
           }
         }
 

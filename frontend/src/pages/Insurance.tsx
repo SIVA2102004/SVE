@@ -13,6 +13,7 @@ import {
   Edit2,
   Trash2,
   Search,
+  ArrowUpDown,
 } from 'lucide-react';
 
 interface InsurancePolicy {
@@ -73,6 +74,19 @@ function addCycleMonthsStr(dateStr: string, freq: string): string {
   return `${targetYear}-${String(normMonth + 1).padStart(2, '0')}-${String(finalDay).padStart(2, '0')}`;
 }
 
+const FREQUENCY_LABELS: Record<string, string> = {
+  MONTHLY: 'Every 1 Month (Monthly)',
+  TWO_MONTHS: 'Every 2 Months (Bi-Monthly)',
+  QUARTERLY: 'Every 3 Months (Quarterly)',
+  HALF_YEARLY: 'Every 6 Months (Half Yearly)',
+  YEARLY: 'Every 1 Year (Yearly)',
+  SINGLE: 'Single One-Time Payment',
+};
+
+function formatFrequencyLabel(freq: string): string {
+  return FREQUENCY_LABELS[freq] || freq;
+}
+
 const Insurance: React.FC = () => {
   const [policies, setPolicies] = useState<InsurancePolicy[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,7 +98,8 @@ const Insurance: React.FC = () => {
   const [payMode, setPayMode] = useState('BANK');
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DUE_SOON' | 'OVERDUE'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DUE_SOON' | 'OVERDUE' | 'COMPLETED'>('ALL');
+  const [startDateOrder, setStartDateOrder] = useState<'desc' | 'asc'>('desc');
 
   // Form State
   const { scope } = useScope();
@@ -325,27 +340,57 @@ const Insurance: React.FC = () => {
     }
   };
 
-  // Filter policies based on active global scope, search, and renewal status
-  const filteredPolicies = policies.filter((p) => {
-    const scopeMatch = scope === 'OVERALL' ? true : (p.scope || 'BUSINESS') === scope;
-    if (!scopeMatch) return false;
-    const q = search.toLowerCase();
-    const searchMatch =
-      !q ||
-      p.policyName.toLowerCase().includes(q) ||
-      p.company.toLowerCase().includes(q) ||
-      p.policyNumber.toLowerCase().includes(q) ||
-      (p.policyHolder && p.policyHolder.toLowerCase().includes(q));
-    if (!searchMatch) return false;
+  const handleCatchUpPre2027 = async () => {
+    setSaving(true);
+    try {
+      const res = await api.post('/insurance/catchup-pre-2027');
+      alert(res.data?.message || 'Historical pre-2027 premiums synced cleanly.');
+      await fetchPolicies();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to sync pre-2027 historical payments');
+    } finally {
+      setSaving(false);
+    }
+  };
 
+  // Filter policies based on active global scope, search, and renewal status, sorted by Start Date
+  const filteredPolicies = policies
+    .filter((p) => {
+      const scopeMatch = scope === 'OVERALL' ? true : (p.scope || 'BUSINESS') === scope;
+      if (!scopeMatch) return false;
+      const q = search.toLowerCase();
+      const searchMatch =
+        !q ||
+        p.policyName.toLowerCase().includes(q) ||
+        p.company.toLowerCase().includes(q) ||
+        p.policyNumber.toLowerCase().includes(q) ||
+        (p.policyHolder && p.policyHolder.toLowerCase().includes(q));
+      if (!searchMatch) return false;
+
+      const isCompletedPolicy = p.status === 'COMPLETED' || p.status === 'PAID';
+      if (statusFilter === 'COMPLETED') return isCompletedPolicy;
+
+      const dueTarget = p.nextPaymentDate || p.expiryDate;
+      const daysLeft = Math.ceil((new Date(dueTarget).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+      if (statusFilter === 'DUE_SOON') return !isCompletedPolicy && daysLeft >= 0 && daysLeft <= 30;
+      if (statusFilter === 'OVERDUE') return !isCompletedPolicy && daysLeft < 0;
+      return true;
+    })
+    .sort((a, b) => {
+      const aTime = a.startDate ? new Date(a.startDate).getTime() : 0;
+      const bTime = b.startDate ? new Date(b.startDate).getTime() : 0;
+      return startDateOrder === 'desc' ? bTime - aTime : aTime - bTime;
+    });
+
+  const hasPre2027ActiveDue = policies.some((p) => {
+    if (p.status === 'COMPLETED' || p.status === 'PAID') return false;
     const dueTarget = p.nextPaymentDate || p.expiryDate;
-    const daysLeft = Math.ceil((new Date(dueTarget).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-    if (statusFilter === 'DUE_SOON') return daysLeft >= 0 && daysLeft <= 30;
-    if (statusFilter === 'OVERDUE') return daysLeft < 0;
-    return true;
+    return dueTarget ? new Date(dueTarget) < new Date('2027-01-01T00:00:00.000Z') : false;
   });
 
-  const totalAnnualPremium = filteredPolicies.reduce((acc, p) => acc + p.premiumAmount, 0);
+  const totalAnnualPremium = filteredPolicies
+    .filter((p) => p.status !== 'COMPLETED' && p.status !== 'PAID')
+    .reduce((acc, p) => acc + p.premiumAmount, 0);
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -377,8 +422,8 @@ const Insurance: React.FC = () => {
         </div>
       </div>
 
-      {/* Search & Renewal Filter */}
-      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+      {/* Search, Sort & Renewal Filter */}
+      <div className="flex flex-col lg:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
         <div className="relative flex-1">
           <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
           <input
@@ -389,18 +434,45 @@ const Insurance: React.FC = () => {
             className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
-        <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl">
-          {(['ALL', 'DUE_SOON', 'OVERDUE'] as const).map((tab) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {hasPre2027ActiveDue && (
             <button
-              key={tab}
-              onClick={() => setStatusFilter(tab)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-              }`}
+              type="button"
+              onClick={handleCatchUpPre2027}
+              disabled={saving}
+              className="px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
             >
-              {tab === 'ALL' ? 'All' : tab === 'DUE_SOON' ? 'Due <= 30d' : 'Overdue'}
+              Mark Pre-2027 Paid
             </button>
-          ))}
+          )}
+          <button
+            type="button"
+            onClick={() => setStartDateOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+            className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+            title="Toggle Start Date sort order"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5 text-brand-600" />
+            <span>Start Date: {startDateOrder === 'desc' ? 'Newest ↓' : 'Oldest ↑'}</span>
+          </button>
+          <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
+            {(['ALL', 'DUE_SOON', 'OVERDUE', 'COMPLETED'] as const).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setStatusFilter(tab)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                {tab === 'ALL'
+                  ? 'All'
+                  : tab === 'DUE_SOON'
+                  ? 'Due <= 30d'
+                  : tab === 'OVERDUE'
+                  ? 'Overdue'
+                  : 'Paid / Completed'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -415,14 +487,15 @@ const Insurance: React.FC = () => {
           <div className="col-span-full py-16 text-center text-slate-400 font-medium bg-white rounded-2xl border border-slate-200/80 p-8">
             <Shield className="w-12 h-12 mx-auto text-slate-300 mb-3" />
             <p className="text-base font-bold text-slate-700">No insurance policies found in this scope</p>
-            <p className="text-xs text-slate-400 mt-1">Click "+ Add Policy" to manage your 14 policies across personal, family, and shop.</p>
+            <p className="text-xs text-slate-400 mt-1">Click "+ Add Policy" to manage your policies across personal, family, and shop.</p>
           </div>
         ) : (
           filteredPolicies.map((p) => {
+            const isCompletedPolicy = p.status === 'COMPLETED' || p.status === 'PAID';
             const dueTarget = p.nextPaymentDate || p.expiryDate;
             const daysLeft = Math.ceil((new Date(dueTarget).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
-            const isOverdue = daysLeft < 0;
-            const isDueSoon = daysLeft >= 0 && daysLeft <= 30;
+            const isOverdue = !isCompletedPolicy && daysLeft < 0;
+            const isDueSoon = !isCompletedPolicy && daysLeft >= 0 && daysLeft <= 30;
             return (
               <div
                 key={p.id}
@@ -430,7 +503,9 @@ const Insurance: React.FC = () => {
               >
                 <div
                   className={`absolute top-0 left-0 right-0 h-1.5 ${
-                    p.scope === 'BUSINESS'
+                    isCompletedPolicy
+                      ? 'bg-emerald-600'
+                      : p.scope === 'BUSINESS'
                       ? 'bg-brand-600'
                       : 'bg-emerald-500'
                   }`}
@@ -472,7 +547,7 @@ const Insurance: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="mt-3 p-3 bg-slate-50 rounded-xl space-y-1 text-xs">
+                  <div className="mt-3 p-3 bg-slate-50 rounded-xl space-y-1.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Policy No:</span>
                       <span className="font-mono font-bold text-slate-800">{p.policyNumber}</span>
@@ -483,18 +558,14 @@ const Insurance: React.FC = () => {
                         <span className="font-semibold text-slate-700">{p.policyHolder}</span>
                       </div>
                     )}
-                    {p.nominee && (
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Nominee:</span>
-                        <span className="font-medium text-slate-600">{p.nominee}</span>
-                      </div>
-                    )}
-                    {p.sumAssured > 0 && (
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Sum Assured:</span>
-                        <span className="font-bold text-emerald-700">{formatINR(p.sumAssured)}</span>
-                      </div>
-                    )}
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Premium Amount (₹):</span>
+                      <span className="font-black text-rose-600">{formatINR(p.premiumAmount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Payment Cycle / Frequency:</span>
+                      <span className="font-semibold text-indigo-700">{formatFrequencyLabel(p.frequency)}</span>
+                    </div>
                     {p.startDate && (
                       <div className="flex justify-between">
                         <span className="text-slate-500">Start Date:</span>
@@ -521,51 +592,74 @@ const Insurance: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="text-[10px] uppercase font-bold text-slate-400">Premium ({p.frequency})</span>
-                      <p className="text-base font-black text-rose-600">{formatINR(p.premiumAmount)}</p>
+                  {isCompletedPolicy ? (
+                    <div className="mt-3 p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-xs">
+                      <span className="font-bold text-emerald-800 flex items-center gap-1.5">
+                        <CheckCircle className="w-4 h-4 text-emerald-600" />
+                        All Premiums Paid
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                        {p.maturityDate
+                          ? `Matures ${new Date(p.maturityDate).toLocaleDateString('en-IN')}`
+                          : 'Completed'}
+                      </span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] uppercase font-bold text-slate-400">Next Payment Due</span>
-                      <p
-                        className={`text-xs font-bold flex items-center justify-end ${
-                          isOverdue ? 'text-rose-600' : isDueSoon ? 'text-amber-600' : 'text-slate-700'
-                        }`}
-                      >
-                        <Calendar className="w-3.5 h-3.5 mr-1" />
-                        {new Date(dueTarget).toLocaleDateString('en-IN')}
-                      </p>
-                      <div className="flex items-center justify-end gap-1 mt-0.5 flex-wrap">
-                        {p.nextIntimationDate && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/70">
-                            Remind: {new Date(p.nextIntimationDate).toLocaleDateString('en-IN')}
-                          </span>
-                        )}
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            isOverdue
-                              ? 'bg-rose-100 text-rose-700'
-                              : isDueSoon
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-emerald-50 text-emerald-700'
+                  ) : (
+                    <div className="mt-3 flex items-center justify-between text-xs">
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-slate-400">
+                          Premium ({p.frequency.replace('_', ' ')})
+                        </span>
+                        <p className="text-base font-black text-rose-600">{formatINR(p.premiumAmount)}</p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] uppercase font-bold text-slate-400">Next Payment Due</span>
+                        <p
+                          className={`text-xs font-bold flex items-center justify-end ${
+                            isOverdue ? 'text-rose-600' : isDueSoon ? 'text-amber-600' : 'text-slate-700'
                           }`}
                         >
-                          {isOverdue ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
-                        </span>
+                          <Calendar className="w-3.5 h-3.5 mr-1" />
+                          {new Date(dueTarget).toLocaleDateString('en-IN')}
+                        </p>
+                        <div className="flex items-center justify-end gap-1 mt-0.5 flex-wrap">
+                          {p.nextIntimationDate && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/70">
+                              Remind: {new Date(p.nextIntimationDate).toLocaleDateString('en-IN')}
+                            </span>
+                          )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              isOverdue
+                                ? 'bg-rose-100 text-rose-700'
+                                : isDueSoon
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {isOverdue ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <button
-                    onClick={() => setPayModalPolicy(p)}
-                    className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition-colors flex items-center justify-center space-x-1.5 shadow-sm"
-                  >
-                    <CheckCircle className="w-3.5 h-3.5" />
-                    <span>Pay Premium</span>
-                  </button>
+                  {isCompletedPolicy ? (
+                    <div className="flex-1 py-2 px-3 bg-emerald-50 text-emerald-800 font-semibold rounded-xl text-xs flex items-center justify-center space-x-1.5 border border-emerald-200">
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>All Premiums Paid Up to Expiry</span>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setPayModalPolicy(p)}
+                      className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition-colors flex items-center justify-center space-x-1.5 shadow-sm"
+                    >
+                      <CheckCircle className="w-3.5 h-3.5" />
+                      <span>Pay Premium</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -819,6 +913,15 @@ const Insurance: React.FC = () => {
                     <span className="text-[10px] text-amber-700 mt-0.5 block">Auto-filled or pick exact date (e.g. 10th)</span>
                   </div>
                 </div>
+
+                {nextPaymentDate && nextPaymentDate < '2027-01-01' && (
+                  <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-lg text-[11px] text-indigo-900">
+                    <strong>Pre-2027 Auto-Paid Catchup:</strong> All scheduled payments up to{' '}
+                    <strong>31/12/2026</strong> according to{' '}
+                    <strong>{formatFrequencyLabel(frequency)}</strong> will automatically be marked paid on save, so
+                    manual payment tracking starts cleanly from <strong>01/01/2027</strong>.
+                  </div>
+                )}
 
                 {intimationDate && frequency !== 'SINGLE' && (
                   <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-900 flex items-start gap-2">

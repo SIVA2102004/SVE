@@ -79,29 +79,103 @@ const VALID_INSURANCE_FREQUENCIES = new Set([
 
 const VALID_INSURANCE_SCOPES = new Set(['BUSINESS', 'PERSONAL', 'FAMILY']);
 
-/**
- * Adds a payment cycle interval to a date while clamping to the month's last day
- * (e.g., Jan 31 + 1 month => Feb 28/29 instead of rolling into March).
- */
-export function advanceDateByInsuranceFrequency(baseDate: Date, frequency: string): Date {
-  const result = new Date(baseDate);
-  let monthsToAdd = 12;
-  if (frequency === 'MONTHLY') monthsToAdd = 1;
-  else if (frequency === 'TWO_MONTHS') monthsToAdd = 2;
-  else if (frequency === 'QUARTERLY') monthsToAdd = 3;
-  else if (frequency === 'HALF_YEARLY') monthsToAdd = 6;
-  else if (frequency === 'YEARLY') monthsToAdd = 12;
-  else return result;
+export const INSURANCE_MANUAL_TRACKING_START = new Date('2027-01-01T00:00:00.000Z');
 
-  const anchorDay = result.getDate();
-  const targetYear = result.getFullYear();
-  const targetMonth = result.getMonth() + monthsToAdd;
+const INSURANCE_MONTHS_MAP: Record<string, number> = {
+  MONTHLY: 1,
+  TWO_MONTHS: 2,
+  QUARTERLY: 3,
+  HALF_YEARLY: 6,
+  YEARLY: 12,
+};
+
+/**
+ * Adds months to a UTC calendar date while preserving the original anchor day
+ * (e.g., Jan 31 + 1 month => Feb 28/29, + 2 months from anchor => Mar 31).
+ */
+export function addMonthsWithAnchorUTC(baseDate: Date, monthsToAdd: number): Date {
+  const anchorDay = baseDate.getUTCDate();
+  const targetYear = baseDate.getUTCFullYear();
+  const targetMonth = baseDate.getUTCMonth() + monthsToAdd;
   const normalizedYear = targetYear + Math.floor(targetMonth / 12);
   const normalizedMonth = ((targetMonth % 12) + 12) % 12;
-  const maxDayInTargetMonth = new Date(normalizedYear, normalizedMonth + 1, 0).getDate();
+  const maxDayInTargetMonth = new Date(Date.UTC(normalizedYear, normalizedMonth + 1, 0)).getUTCDate();
 
-  result.setFullYear(normalizedYear, normalizedMonth, Math.min(anchorDay, maxDayInTargetMonth));
-  return result;
+  return new Date(Date.UTC(normalizedYear, normalizedMonth, Math.min(anchorDay, maxDayInTargetMonth)));
+}
+
+/**
+ * Adds one payment cycle interval to a date while clamping to the month's last day.
+ */
+export function advanceDateByInsuranceFrequency(baseDate: Date, frequency: string): Date {
+  const monthsToAdd = INSURANCE_MONTHS_MAP[frequency];
+  if (!monthsToAdd) return new Date(baseDate);
+  return addMonthsWithAnchorUTC(baseDate, monthsToAdd);
+}
+
+/**
+ * Auto-marks all scheduled insurance premium cycles up to 31/12/2026 as paid
+ * so tracking starts cleanly from 01/01/2027 onward for manual payment tracking.
+ */
+export function resolvePre2027InsuranceSchedule(params: {
+  frequency: string;
+  expiryDate: Date;
+  initialPaymentDate: Date;
+  initialIntimationDate: Date;
+}) {
+  const { frequency, expiryDate, initialPaymentDate, initialIntimationDate } = params;
+  const cutoff = INSURANCE_MANUAL_TRACKING_START; // 2027-01-01T00:00:00.000Z
+
+  if (frequency === 'SINGLE') {
+    const paidBefore2027 = initialPaymentDate < cutoff;
+    return {
+      status: paidBefore2027 ? 'PAID' : 'ACTIVE',
+      nextPaymentDate: new Date(initialPaymentDate),
+      nextIntimationDate: new Date(initialIntimationDate),
+      reminderCompleted: paidBefore2027,
+      cyclesAdvanced: paidBefore2027 ? 1 : 0,
+    };
+  }
+
+  const monthsPerCycle = INSURANCE_MONTHS_MAP[frequency] || 12;
+  let k = 0;
+  let due = new Date(initialPaymentDate);
+  let intimation = new Date(initialIntimationDate);
+
+  while (due < cutoff && k < 600) {
+    const nextDue = addMonthsWithAnchorUTC(initialPaymentDate, (k + 1) * monthsPerCycle);
+    if (nextDue > expiryDate) {
+      // All scheduled premium payments within the policy end/expiry date fell on or before 31/12/2026
+      return {
+        status: 'COMPLETED',
+        nextPaymentDate: due,
+        nextIntimationDate: intimation,
+        reminderCompleted: true,
+        cyclesAdvanced: k + 1,
+      };
+    }
+    k += 1;
+    due = nextDue;
+    intimation = addMonthsWithAnchorUTC(initialIntimationDate, k * monthsPerCycle);
+  }
+
+  if (due > expiryDate && expiryDate < cutoff) {
+    return {
+      status: 'COMPLETED',
+      nextPaymentDate: new Date(expiryDate),
+      nextIntimationDate: intimation,
+      reminderCompleted: true,
+      cyclesAdvanced: k,
+    };
+  }
+
+  return {
+    status: 'ACTIVE',
+    nextPaymentDate: due,
+    nextIntimationDate: intimation,
+    reminderCompleted: false,
+    cyclesAdvanced: k,
+  };
 }
 
 function parseValidDate(value: unknown, fieldLabel: string): Date {
@@ -114,13 +188,13 @@ function parseValidDate(value: unknown, fieldLabel: string): Date {
 
 function subtractDays(date: Date, days: number): Date {
   const d = new Date(date);
-  d.setDate(d.getDate() - days);
+  d.setUTCDate(d.getUTCDate() - days);
   return d;
 }
 
 function addDays(date: Date, days: number): Date {
   const d = new Date(date);
-  d.setDate(d.getDate() + days);
+  d.setUTCDate(d.getUTCDate() + days);
   return d;
 }
 
@@ -128,16 +202,16 @@ export const getInsurancePolicies = async (_req: AuthRequest, res: Response) => 
   try {
     const [policies, reminders] = await Promise.all([
       prisma.insurancePolicy.findMany({
-        orderBy: [{ nextPaymentDate: 'asc' }, { expiryDate: 'asc' }],
+        orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }],
       }),
       prisma.reminder.findMany({
-        where: { type: 'INSURANCE_EXPIRY', isCompleted: false },
+        where: { type: 'INSURANCE_EXPIRY' },
       }),
     ]);
 
     const reminderMap = new Map<string, Date>();
     for (const r of reminders) {
-      if (r.referenceId && !reminderMap.has(r.referenceId)) {
+      if (r.referenceId && !r.isCompleted && !reminderMap.has(r.referenceId)) {
         reminderMap.set(r.referenceId, r.dueDate);
       }
     }
@@ -227,6 +301,17 @@ export const createInsurancePolicy = async (req: AuthRequest, res: Response) => 
       resolvedIntimationDate = subtractDays(resolvedNextPaymentDate, parsedRemindDays);
     }
 
+    const rawSchedule = resolvePre2027InsuranceSchedule({
+      frequency: safeFrequency,
+      expiryDate: end,
+      initialPaymentDate: resolvedNextPaymentDate,
+      initialIntimationDate: resolvedIntimationDate,
+    });
+    resolvedNextPaymentDate = rawSchedule.nextPaymentDate;
+    resolvedIntimationDate = rawSchedule.nextIntimationDate;
+    const resolvedStatus = rawSchedule.status;
+    const resolvedReminderCompleted = rawSchedule.reminderCompleted;
+
     const policy = await prisma.$transaction(async (tx) => {
       const created = await tx.insurancePolicy.create({
         data: {
@@ -247,7 +332,7 @@ export const createInsurancePolicy = async (req: AuthRequest, res: Response) => 
           reminderDays: parsedRemindDays,
           vehicleOrAsset: vehicleOrAsset ? String(vehicleOrAsset).trim() : null,
           notes: notes ? String(notes).trim() : null,
-          status: 'ACTIVE',
+          status: resolvedStatus,
         },
       });
 
@@ -261,6 +346,7 @@ export const createInsurancePolicy = async (req: AuthRequest, res: Response) => 
           type: 'INSURANCE_EXPIRY',
           referenceId: created.id,
           remindDays: parsedRemindDays,
+          isCompleted: resolvedReminderCompleted,
         },
       });
 
@@ -379,6 +465,31 @@ export const updateInsurancePolicy = async (req: AuthRequest, res: Response) => 
       updatedReminderDate = subtractDays(data.nextPaymentDate, effectiveRemindDays);
     }
 
+    const existingReminderForCalc = await prisma.reminder.findFirst({
+      where: { referenceId: id, type: 'INSURANCE_EXPIRY' },
+    });
+
+    const effectiveFrequency = data.frequency ?? existing.frequency;
+    let baseNextPaymentDate: Date = data.nextPaymentDate ?? existing.nextPaymentDate ?? effectiveEnd;
+    let baseIntimationDate: Date =
+      updatedReminderDate ??
+      existingReminderForCalc?.dueDate ??
+      subtractDays(baseNextPaymentDate, effectiveRemindDays);
+
+    let resolvedReminderCompleted: boolean | undefined;
+    if (!status && (existing.status === 'ACTIVE' || existing.status === 'COMPLETED' || existing.status === 'PAID')) {
+      const schedule = resolvePre2027InsuranceSchedule({
+        frequency: effectiveFrequency,
+        expiryDate: effectiveEnd,
+        initialPaymentDate: baseNextPaymentDate,
+        initialIntimationDate: baseIntimationDate,
+      });
+      data.nextPaymentDate = schedule.nextPaymentDate;
+      data.status = schedule.status;
+      updatedReminderDate = schedule.nextIntimationDate;
+      resolvedReminderCompleted = schedule.reminderCompleted;
+    }
+
     const policy = await prisma.$transaction(async (tx) => {
       const updated = await tx.insurancePolicy.update({
         where: { id },
@@ -397,7 +508,9 @@ export const updateInsurancePolicy = async (req: AuthRequest, res: Response) => 
       };
       if (updatedReminderDate) {
         reminderPayload.dueDate = updatedReminderDate;
-        reminderPayload.isCompleted = false;
+        reminderPayload.isCompleted = resolvedReminderCompleted ?? false;
+      } else if (resolvedReminderCompleted !== undefined) {
+        reminderPayload.isCompleted = resolvedReminderCompleted;
       }
 
       if (existingReminder) {
@@ -442,6 +555,98 @@ export const updateInsurancePolicy = async (req: AuthRequest, res: Response) => 
 
     broadcastEvent('insurance_updated', policy);
     res.json({ success: true, policy });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const catchUpPre2027InsurancePolicies = async (req: AuthRequest, res: Response) => {
+  try {
+    const policies = await prisma.insurancePolicy.findMany({
+      where: {
+        status: { in: ['ACTIVE', 'EXPIRED', 'EXPIRING_SOON'] },
+      },
+    });
+
+    const reminders = await prisma.reminder.findMany({
+      where: { type: 'INSURANCE_EXPIRY' },
+    });
+    const reminderByPolicyId = new Map(reminders.map((r) => [r.referenceId, r]));
+
+    let updatedCount = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const policy of policies) {
+        const initialDue = new Date(policy.nextPaymentDate || policy.expiryDate);
+        if (initialDue >= INSURANCE_MANUAL_TRACKING_START && policy.expiryDate >= INSURANCE_MANUAL_TRACKING_START) {
+          continue;
+        }
+
+        const existingRem = reminderByPolicyId.get(policy.id);
+        const initialIntimation = existingRem
+          ? new Date(existingRem.dueDate)
+          : subtractDays(initialDue, policy.reminderDays || 7);
+
+        const schedule = resolvePre2027InsuranceSchedule({
+          frequency: policy.frequency,
+          expiryDate: new Date(policy.expiryDate),
+          initialPaymentDate: initialDue,
+          initialIntimationDate: initialIntimation,
+        });
+
+        await tx.insurancePolicy.update({
+          where: { id: policy.id },
+          data: {
+            nextPaymentDate: schedule.nextPaymentDate,
+            status: schedule.status,
+          },
+        });
+
+        if (existingRem) {
+          await tx.reminder.update({
+            where: { id: existingRem.id },
+            data: {
+              dueDate: schedule.nextIntimationDate,
+              isCompleted: schedule.reminderCompleted,
+            },
+          });
+        } else {
+          await tx.reminder.create({
+            data: {
+              title: `Insurance Premium Due: ${policy.policyName} (${policy.company})`,
+              description: `Policy #${policy.policyNumber} premium of ₹${(policy.premiumAmount / 100).toLocaleString('en-IN')}.`,
+              dueDate: schedule.nextIntimationDate,
+              amount: policy.premiumAmount,
+              type: 'INSURANCE_EXPIRY',
+              referenceId: policy.id,
+              remindDays: policy.reminderDays || 7,
+              isCompleted: schedule.reminderCompleted,
+            },
+          });
+        }
+        updatedCount += 1;
+      }
+
+      if (req.user && updatedCount > 0) {
+        await tx.auditLog.create({
+          data: {
+            userId: req.user.id,
+            userEmail: req.user.email,
+            action: 'INSURANCE_PRE_2027_CATCHUP',
+            entityType: 'INSURANCE',
+            entityId: 'BULK_PRE_2027',
+            details: JSON.stringify({ updatedCount, cutoff: '2026-12-31' }),
+          },
+        });
+      }
+    });
+
+    broadcastEvent('insurance_updated', { updatedCount });
+    res.json({
+      success: true,
+      updatedCount,
+      message: `Marked pre-2027 historical payments as paid through 31/12/2026 (${updatedCount} policies updated).`,
+    });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
   }
