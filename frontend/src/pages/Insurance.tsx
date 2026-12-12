@@ -617,6 +617,49 @@ const Insurance: React.FC = () => {
             </p>
           </div>
         </div>
+
+        {/* Two Extra Date Boxes shown ONLY when a particular policy is touched/selected */}
+        {selectedPolicy && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
+            <div className="bg-white px-4 py-3 rounded-2xl border border-sky-200/90 shadow-sm relative overflow-hidden flex items-center justify-between">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-sky-500" />
+              <div className="min-w-0 pr-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Start Date (Selected Policy)
+                </span>
+                <span className="text-[11px] font-semibold text-sky-700 truncate block mt-0.5">
+                  {selectedPolicy.policyName}
+                </span>
+              </div>
+              <p className="text-lg font-black text-sky-700 flex items-center gap-1.5 shrink-0">
+                <Calendar className="w-4 h-4 text-sky-500" />
+                {selectedPolicy.startDate
+                  ? new Date(selectedPolicy.startDate).toLocaleDateString('en-IN')
+                  : '-'}
+              </p>
+            </div>
+
+            <div className="bg-white px-4 py-3 rounded-2xl border border-purple-200/90 shadow-sm relative overflow-hidden flex items-center justify-between">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-purple-500" />
+              <div className="min-w-0 pr-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  End / Expiry Date (Selected Policy)
+                </span>
+                <span className="text-[11px] font-semibold text-purple-700 truncate block mt-0.5">
+                  {selectedPolicy.maturityDate
+                    ? `Maturity: ${new Date(selectedPolicy.maturityDate).toLocaleDateString('en-IN')}`
+                    : formatFrequencyLabel(selectedPolicy.frequency)}
+                </span>
+              </div>
+              <p className="text-lg font-black text-purple-700 flex items-center gap-1.5 shrink-0">
+                <Calendar className="w-4 h-4 text-purple-500" />
+                {selectedPolicy.expiryDate
+                  ? new Date(selectedPolicy.expiryDate).toLocaleDateString('en-IN')
+                  : '-'}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Search, Sort & Renewal Filter */}
@@ -674,7 +717,13 @@ const Insurance: React.FC = () => {
       </div>
 
       {/* Dedicated Scrollable Grid of Policies (keeps Top Boxes pinned above while scrolling cards) */}
-      <div className="max-h-[58vh] md:max-h-[calc(100vh-375px)] overflow-y-auto pr-1.5 pb-16 rounded-2xl border border-slate-200/60 bg-slate-100/40 p-3">
+      <div
+        className={`${
+          selectedPolicy
+            ? 'max-h-[52vh] md:max-h-[calc(100vh-445px)]'
+            : 'max-h-[58vh] md:max-h-[calc(100vh-375px)]'
+        } overflow-y-auto pr-1.5 pb-16 rounded-2xl border border-slate-200/60 bg-slate-100/40 p-3`}
+      >
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {loading ? (
           <div className="col-span-full py-16 text-center text-slate-400 flex flex-col items-center justify-center space-y-2">
