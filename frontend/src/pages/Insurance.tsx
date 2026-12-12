@@ -506,28 +506,28 @@ const Insurance: React.FC = () => {
       : 0;
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
+    <div className="max-w-7xl mx-auto flex flex-col gap-3 md:h-[calc(100vh-3rem)] lg:h-[calc(100vh-4rem)]">
+      {/* Top Banner (Compact) */}
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-white px-4 py-3 rounded-2xl border border-slate-200/80 shadow-sm">
         <div>
           <div className="flex items-center space-x-2">
-            <h2 className="text-2xl font-black text-slate-800 tracking-tight">Insurance Portfolio</h2>
+            <h2 className="text-xl font-black text-slate-800 tracking-tight">Insurance Portfolio</h2>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
               {filteredPolicies.length} Policies
             </span>
           </div>
-          <p className="text-xs text-slate-500 font-medium mt-1">
-            Track health, life, vehicle, property, and shop insurance policies, premiums, and renewal dates
+          <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+            Track policies, premiums, maturity dates & recurring renewal schedules
           </p>
         </div>
         <div className="flex items-center space-x-3">
           <div className="text-right hidden sm:block">
             <span className="text-[10px] uppercase font-bold text-slate-400">Active Cycle Premium</span>
-            <p className="text-base font-black text-indigo-600">{formatINR(totalAnnualPremium)}</p>
+            <p className="text-sm font-black text-indigo-600">{formatINR(totalAnnualPremium)}</p>
           </div>
           <button
             onClick={openCreateModal}
-            className="flex items-center space-x-1.5 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md transition-all"
+            className="flex items-center space-x-1.5 px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
           >
             <Plus className="w-4 h-4" />
             <span>Add Policy</span>
@@ -535,20 +535,20 @@ const Insurance: React.FC = () => {
         </div>
       </div>
 
-      {/* Three Live Summary Boxes (All Policies or Selected Policy) - Sticky so selection updates stay visible */}
-      <div className="sticky -top-4 md:-top-6 lg:-top-8 z-20 bg-slate-50/95 backdrop-blur-sm pt-1 pb-2 space-y-2">
+      {/* Live Summary Row: 3 Boxes (All Policies) or 5 Boxes in 1 Row on Desktop (Selected Policy) */}
+      <div className="shrink-0 space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <p className="text-xs font-bold text-slate-600">
+          <p className="text-xs font-bold text-slate-600 truncate">
             {selectedPolicy ? (
               <span>
-                Showing Policy Details:{' '}
+                Selected:{' '}
                 <span className="text-brand-700 font-black">{selectedPolicy.policyName}</span>{' '}
                 <span className="text-slate-400 font-mono">(#{selectedPolicy.policyNumber})</span>
               </span>
             ) : (
               <span>
-                Live Portfolio Totals across <span className="text-indigo-700 font-black">{filteredPolicies.length} Policies</span>{' '}
-                <span className="text-slate-400 font-normal">(Tap or click any policy card below to view only that policy)</span>
+                Portfolio Totals (<span className="text-indigo-700 font-black">{filteredPolicies.length} Policies</span>){' '}
+                <span className="text-slate-400 font-normal hidden sm:inline">— Tap any policy card to view its totals & dates</span>
               </span>
             )}
           </p>
@@ -556,122 +556,131 @@ const Insurance: React.FC = () => {
             <button
               type="button"
               onClick={() => setSelectedPolicyId(null)}
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-900 text-white transition-colors shrink-0"
             >
-              <X className="w-3.5 h-3.5" />
-              <span>Show All {filteredPolicies.length} Policies</span>
+              <X className="w-3 h-3" />
+              <span>Show All ({filteredPolicies.length})</span>
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white p-5 rounded-2xl border border-indigo-200/80 shadow-sm relative overflow-hidden">
+        <div
+          className={`grid gap-2.5 ${
+            selectedPolicy
+              ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-5'
+              : 'grid-cols-1 sm:grid-cols-3'
+          }`}
+        >
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-indigo-200/80 shadow-sm relative overflow-hidden">
             <div className="absolute top-0 left-0 right-0 h-1 bg-indigo-500" />
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              {selectedPolicy ? 'Policy Total To Pay' : 'Total Amount To Be Paid (All Policies)'}
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+              {selectedPolicy ? 'Policy Total To Pay' : 'Total To Pay (All)'}
             </span>
-            <p className="text-2xl font-black text-indigo-700 mt-1">{formatINR(liveSummary.totalPayable)}</p>
-            <p className="text-[11px] text-slate-500 font-medium mt-1">
-              {liveSummary.totalInstallments} total scheduled installments (Start to End)
+            <p className="text-lg xl:text-xl font-black text-indigo-700 mt-0.5 truncate">
+              {formatINR(liveSummary.totalPayable)}
+            </p>
+            <p className="text-[11px] text-slate-500 font-medium truncate">
+              {liveSummary.totalInstallments} total installments
             </p>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
             <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Total Amount Paid Till Now
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">
+                Paid Till Now
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">
-                {paidPercent}% Paid
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800 shrink-0">
+                {paidPercent}%
               </span>
             </div>
-            <p className="text-2xl font-black text-emerald-600 mt-1">{formatINR(liveSummary.paidTillNow)}</p>
-            <div className="mt-2 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+            <p className="text-lg xl:text-xl font-black text-emerald-600 mt-0.5 truncate">
+              {formatINR(liveSummary.paidTillNow)}
+            </p>
+            <div className="mt-1 h-1 w-full bg-slate-100 rounded-full overflow-hidden">
               <div
                 className="h-full bg-emerald-500 transition-all duration-300"
                 style={{ width: `${Math.min(100, Math.max(0, paidPercent))}%` }}
               />
             </div>
-            <p className="text-[11px] text-slate-500 font-medium mt-1">
-              {liveSummary.paidInstallments} of {liveSummary.totalInstallments} installments completed
+            <p className="text-[11px] text-slate-500 font-medium mt-0.5 truncate">
+              {liveSummary.paidInstallments}/{liveSummary.totalInstallments} paid
             </p>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-rose-200/80 shadow-sm relative overflow-hidden">
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-rose-200/80 shadow-sm relative overflow-hidden">
             <div className="absolute top-0 left-0 right-0 h-1 bg-rose-500" />
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              {selectedPolicy ? 'Policy Remaining To Pay' : 'Balance Amount Left To Pay'}
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+              {selectedPolicy ? 'Remaining Balance' : 'Balance Left To Pay'}
             </span>
             <p
-              className={`text-2xl font-black mt-1 ${
+              className={`text-lg xl:text-xl font-black mt-0.5 truncate ${
                 liveSummary.remainingToPay === 0 ? 'text-emerald-600' : 'text-rose-600'
               }`}
             >
               {formatINR(liveSummary.remainingToPay)}
             </p>
-            <p className="text-[11px] text-slate-500 font-medium mt-1">
+            <p className="text-[11px] text-slate-500 font-medium truncate">
               {liveSummary.remainingInstallments === 0
-                ? 'All installments paid in full'
-                : `${liveSummary.remainingInstallments} upcoming installments remaining`}
+                ? 'All installments paid'
+                : `${liveSummary.remainingInstallments} installments left`}
             </p>
           </div>
-        </div>
 
-        {/* Two Extra Date Boxes shown ONLY when a particular policy is touched/selected */}
-        {selectedPolicy && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
-            <div className="bg-white px-4 py-3 rounded-2xl border border-sky-200/90 shadow-sm relative overflow-hidden flex items-center justify-between">
-              <div className="absolute top-0 left-0 right-0 h-1 bg-sky-500" />
-              <div className="min-w-0 pr-3">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Start Date (Selected Policy)
+          {selectedPolicy && (
+            <>
+              <div className="bg-white px-3.5 py-2.5 rounded-xl border border-sky-200/90 shadow-sm relative overflow-hidden">
+                <div className="absolute top-0 left-0 right-0 h-1 bg-sky-500" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+                  Start Date
                 </span>
-                <span className="text-[11px] font-semibold text-sky-700 truncate block mt-0.5">
-                  {selectedPolicy.policyName}
-                </span>
+                <p className="text-lg xl:text-xl font-black text-sky-700 mt-0.5 flex items-center gap-1 truncate">
+                  <Calendar className="w-4 h-4 text-sky-500 shrink-0" />
+                  <span>
+                    {selectedPolicy.startDate
+                      ? new Date(selectedPolicy.startDate).toLocaleDateString('en-IN')
+                      : '-'}
+                  </span>
+                </p>
+                <p className="text-[11px] text-sky-700 font-medium truncate">
+                  {formatFrequencyLabel(selectedPolicy.frequency)}
+                </p>
               </div>
-              <p className="text-lg font-black text-sky-700 flex items-center gap-1.5 shrink-0">
-                <Calendar className="w-4 h-4 text-sky-500" />
-                {selectedPolicy.startDate
-                  ? new Date(selectedPolicy.startDate).toLocaleDateString('en-IN')
-                  : '-'}
-              </p>
-            </div>
 
-            <div className="bg-white px-4 py-3 rounded-2xl border border-purple-200/90 shadow-sm relative overflow-hidden flex items-center justify-between">
-              <div className="absolute top-0 left-0 right-0 h-1 bg-purple-500" />
-              <div className="min-w-0 pr-3">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                  End / Expiry Date (Selected Policy)
+              <div className="bg-white px-3.5 py-2.5 rounded-xl border border-purple-200/90 shadow-sm relative overflow-hidden col-span-2 md:col-span-1">
+                <div className="absolute top-0 left-0 right-0 h-1 bg-purple-500" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+                  End / Expiry Date
                 </span>
-                <span className="text-[11px] font-semibold text-purple-700 truncate block mt-0.5">
+                <p className="text-lg xl:text-xl font-black text-purple-700 mt-0.5 flex items-center gap-1 truncate">
+                  <Calendar className="w-4 h-4 text-purple-500 shrink-0" />
+                  <span>
+                    {selectedPolicy.expiryDate
+                      ? new Date(selectedPolicy.expiryDate).toLocaleDateString('en-IN')
+                      : '-'}
+                  </span>
+                </p>
+                <p className="text-[11px] text-purple-700 font-medium truncate">
                   {selectedPolicy.maturityDate
-                    ? `Maturity: ${new Date(selectedPolicy.maturityDate).toLocaleDateString('en-IN')}`
-                    : formatFrequencyLabel(selectedPolicy.frequency)}
-                </span>
+                    ? `Matures: ${new Date(selectedPolicy.maturityDate).toLocaleDateString('en-IN')}`
+                    : selectedPolicy.status}
+                </p>
               </div>
-              <p className="text-lg font-black text-purple-700 flex items-center gap-1.5 shrink-0">
-                <Calendar className="w-4 h-4 text-purple-500" />
-                {selectedPolicy.expiryDate
-                  ? new Date(selectedPolicy.expiryDate).toLocaleDateString('en-IN')
-                  : '-'}
-              </p>
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Search, Sort & Renewal Filter */}
-      <div className="flex flex-col lg:flex-row gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+      {/* Search, Sort & Renewal Filter (Compact) */}
+      <div className="shrink-0 flex flex-col lg:flex-row gap-2.5 bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-sm">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
+          <Search className="w-4 h-4 absolute left-3 top-2 text-slate-400" />
           <input
             type="text"
             placeholder="Search by policy name, company, policy number, or holder..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+            className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -680,7 +689,7 @@ const Insurance: React.FC = () => {
               type="button"
               onClick={handleCatchUpPre2027}
               disabled={saving}
-              className="px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
             >
               Mark Pre-2027 Paid
             </button>
@@ -688,7 +697,7 @@ const Insurance: React.FC = () => {
           <button
             type="button"
             onClick={() => setStartDateOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-            className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
             title="Toggle Start Date sort order"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-brand-600" />
@@ -699,7 +708,7 @@ const Insurance: React.FC = () => {
               <button
                 key={tab}
                 onClick={() => setStatusFilter(tab)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                   statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
@@ -716,14 +725,8 @@ const Insurance: React.FC = () => {
         </div>
       </div>
 
-      {/* Dedicated Scrollable Grid of Policies (keeps Top Boxes pinned above while scrolling cards) */}
-      <div
-        className={`${
-          selectedPolicy
-            ? 'max-h-[52vh] md:max-h-[calc(100vh-445px)]'
-            : 'max-h-[58vh] md:max-h-[calc(100vh-375px)]'
-        } overflow-y-auto pr-1.5 pb-16 rounded-2xl border border-slate-200/60 bg-slate-100/40 p-3`}
-      >
+      {/* Auto-Adjusted Dedicated Scrollable Grid of Policies */}
+      <div className="flex-1 min-h-[320px] max-h-[65vh] md:max-h-none overflow-y-auto pr-1.5 pb-20 rounded-2xl border border-slate-200/60 bg-slate-100/50 p-3">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {loading ? (
           <div className="col-span-full py-16 text-center text-slate-400 flex flex-col items-center justify-center space-y-2">
@@ -815,24 +818,24 @@ const Insurance: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="mt-3 p-3 bg-slate-50 rounded-xl space-y-1.5 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Policy No:</span>
-                      <span className="font-mono font-bold text-slate-800">{p.policyNumber}</span>
+                  <div className="mt-2.5 p-2.5 bg-slate-50 rounded-xl space-y-1 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Policy No:</span>
+                      <span className="font-mono font-bold text-slate-800 truncate">{p.policyNumber}</span>
                     </div>
                     {p.policyHolder && (
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Insured Person:</span>
-                        <span className="font-semibold text-slate-700">{p.policyHolder}</span>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Insured:</span>
+                        <span className="font-semibold text-slate-700 truncate text-right">{p.policyHolder}</span>
                       </div>
                     )}
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Premium Amount (₹):</span>
-                      <span className="font-black text-rose-600">{formatINR(p.premiumAmount)}</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Premium (₹):</span>
+                      <span className="font-black text-rose-600 whitespace-nowrap">{formatINR(p.premiumAmount)}</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Payment Cycle / Frequency:</span>
-                      <span className="font-semibold text-indigo-700">{formatFrequencyLabel(p.frequency)}</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Payment Cycle:</span>
+                      <span className="font-semibold text-indigo-700 truncate text-right">{formatFrequencyLabel(p.frequency)}</span>
                     </div>
                     {p.startDate && (
                       <div className="flex justify-between">
