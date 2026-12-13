@@ -21,6 +21,7 @@ import Insurance from './pages/Insurance';
 import Chits from './pages/Chits';
 import PersonalIncome from './pages/PersonalIncome';
 import DailySavings from './pages/DailySavings';
+import Splitting from './pages/Splitting';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode; roles?: string[] }> = ({
   children,
@@ -90,6 +91,14 @@ function App() {
                 element={
                   <ProtectedRoute roles={['OWNER', 'MANAGER']}>
                     <Insurance />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="splitting"
+                element={
+                  <ProtectedRoute roles={['OWNER', 'MANAGER']}>
+                    <Splitting />
                   </ProtectedRoute>
                 }
               />

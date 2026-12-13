@@ -1,0 +1,608 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import api from '../api/client';
+import { formatINR } from '../utils/formatters';
+import { useScope } from '../context/ScopeContext';
+import { useSocket } from '../context/SocketContext';
+import {
+  PieChart,
+  RefreshCw,
+  CheckCircle2,
+  Trash2,
+  Wallet,
+  CreditCard,
+  Shield,
+  Building2,
+  PiggyBank,
+} from 'lucide-react';
+
+type SplitPeriod = 'DAY' | 'MONTH' | 'HALF_YEARLY' | 'YEARLY';
+
+const PERIOD_OPTIONS: { key: SplitPeriod; label: string; hint: string }[] = [
+  { key: 'DAY', label: 'Day', hint: 'Daily collection reserve' },
+  { key: 'MONTH', label: 'Month', hint: 'Monthly obligation target' },
+  { key: 'HALF_YEARLY', label: 'Half Yearly', hint: '6-month obligation target' },
+  { key: 'YEARLY', label: 'Yearly', hint: 'Annual obligation target' },
+];
+
+interface SplitSummaryResponse {
+  period: SplitPeriod;
+  targets: {
+    emiTarget: number;
+    insuranceTarget: number;
+    dealerTarget: number;
+    totalObligationTarget: number;
+  };
+  reserves: {
+    totalCollected: number;
+    totalEmiReserved: number;
+    totalInsuranceReserved: number;
+    totalDealerReserved: number;
+    totalSavingsReserved: number;
+  };
+  breakdown: {
+    emis: Array<{ id: string; name: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
+    insurance: Array<{ id: string; name: string; frequency: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
+    dealers: Array<{ id: string; name: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
+  };
+  history: Array<{
+    id: string;
+    createdAt: string;
+    period: SplitPeriod;
+    collectionAmount: number;
+    emiAmount: number;
+    insuranceAmount: number;
+    dealerAmount: number;
+    savingsAmount: number;
+    notes: string;
+    accountName: string | null;
+  }>;
+}
+
+const Splitting: React.FC = () => {
+  const { scope } = useScope();
+  const { lastEvent } = useSocket();
+
+  const [period, setPeriod] = useState<SplitPeriod>('DAY');
+  const [data, setData] = useState<SplitSummaryResponse | null>(null);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  // Calculator State
+  const [collectionRupees, setCollectionRupees] = useState('5000');
+  const [splitMode, setSplitMode] = useState<'AUTO' | 'PERCENT'>('AUTO');
+  const [emiPct, setEmiPct] = useState('20');
+  const [insurancePct, setInsurancePct] = useState('10');
+  const [dealerPct, setDealerPct] = useState('40');
+  const [selectedAcc, setSelectedAcc] = useState('');
+  const [depositToAccount, setDepositToAccount] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [activeTab, setActiveTab] = useState<'OBLIGATIONS' | 'HISTORY'>('OBLIGATIONS');
+
+  const fetchSummary = async () => {
+    try {
+      setLoading(true);
+      const [sRes, aRes] = await Promise.all([
+        api.get(`/splitting/summary?period=${period}&scope=${scope}`),
+        api.get('/payment-accounts'),
+      ]);
+      setData(sRes.data);
+      const accs = Array.isArray(aRes.data) ? aRes.data : aRes.data?.accounts || [];
+      setAccounts(accs);
+      if (accs.length > 0 && !selectedAcc) setSelectedAcc(accs[0].id);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchSummary();
+  }, [period, scope]);
+
+  useEffect(() => {
+    if (lastEvent) fetchSummary();
+  }, [lastEvent]);
+
+  const collectionPaise = Math.max(0, Math.round((parseFloat(collectionRupees) || 0) * 100));
+
+  const splitResult = useMemo(() => {
+    const targets = data?.targets || {
+      emiTarget: 0,
+      insuranceTarget: 0,
+      dealerTarget: 0,
+      totalObligationTarget: 0,
+    };
+
+    if (collectionPaise <= 0) {
+      return { emi: 0, insurance: 0, dealer: 0, savings: 0 };
+    }
+
+    if (splitMode === 'PERCENT') {
+      const eP = Math.max(0, parseFloat(emiPct) || 0);
+      const iP = Math.max(0, parseFloat(insurancePct) || 0);
+      const dP = Math.max(0, parseFloat(dealerPct) || 0);
+      const totalP = eP + iP + dP;
+      const factor = totalP > 100 ? 100 / totalP : 1;
+
+      const emi = Math.round(collectionPaise * ((eP * factor) / 100));
+      const insurance = Math.round(collectionPaise * ((iP * factor) / 100));
+      const dealer = Math.round(collectionPaise * ((dP * factor) / 100));
+      const savings = Math.max(0, collectionPaise - (emi + insurance + dealer));
+      return { emi, insurance, dealer, savings };
+    }
+
+    // AUTO mode: reserve exact period targets; if collection < total target, scale proportionally
+    const totalNeed = targets.totalObligationTarget;
+    if (totalNeed <= 0) {
+      return { emi: 0, insurance: 0, dealer: 0, savings: collectionPaise };
+    }
+
+    if (collectionPaise >= totalNeed) {
+      const emi = targets.emiTarget;
+      const insurance = targets.insuranceTarget;
+      const dealer = targets.dealerTarget;
+      const savings = collectionPaise - (emi + insurance + dealer);
+      return { emi, insurance, dealer, savings };
+    }
+
+    const ratio = collectionPaise / totalNeed;
+    const emi = Math.round(targets.emiTarget * ratio);
+    const insurance = Math.round(targets.insuranceTarget * ratio);
+    const dealer = Math.max(0, collectionPaise - emi - insurance);
+    return { emi, insurance, dealer, savings: 0 };
+  }, [collectionPaise, data, splitMode, emiPct, insurancePct, dealerPct]);
+
+  const pctOf = (part: number) =>
+    collectionPaise > 0 ? `${((part / collectionPaise) * 100).toFixed(1)}%` : '0%';
+
+  const handleSaveSplit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (collectionPaise <= 0) {
+      alert('Please enter a valid collection amount.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post('/splitting/record', {
+        collectionRupees: collectionPaise / 100,
+        period,
+        emiRupees: splitResult.emi / 100,
+        insuranceRupees: splitResult.insurance / 100,
+        dealerRupees: splitResult.dealer / 100,
+        savingsRupees: splitResult.savings / 100,
+        paymentAccountId: selectedAcc || undefined,
+        depositToAccount,
+        notes,
+      });
+      setNotes('');
+      await fetchSummary();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to save split entry');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteEntry = async (id: string) => {
+    if (!window.confirm('Delete this split record?')) return;
+    try {
+      await api.delete(`/splitting/${id}`);
+      await fetchSummary();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to delete split entry');
+    }
+  };
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto pb-12">
+      {/* Top Header + Period Selector */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div>
+          <div className="flex items-center space-x-2">
+            <PieChart className="w-6 h-6 text-brand-600" />
+            <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
+              Splitting &amp; Reserve Buckets
+            </h2>
+          </div>
+          <p className="text-xs text-slate-500 font-medium mt-1">
+            Auto-split your collections into EMIs, Insurance, Dealers &amp; Pure Savings by Day, Month, Half Yearly, or Yearly
+          </p>
+        </div>
+
+        {/* Period Selector */}
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl self-start md:self-auto">
+          {PERIOD_OPTIONS.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setPeriod(opt.key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                period === opt.key
+                  ? 'bg-brand-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading && !data ? (
+        <div className="py-16 text-center text-slate-400 flex flex-col items-center justify-center space-y-2 bg-white rounded-2xl border border-slate-200/80">
+          <RefreshCw className="w-8 h-8 animate-spin text-brand-600" />
+          <span>Calculating reserve targets...</span>
+        </div>
+      ) : (
+        <>
+          {/* Live Calculator & Split Result */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left: Collection Input & Save Form */}
+            <form
+              onSubmit={handleSaveSplit}
+              className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">
+                  1. Enter {PERIOD_OPTIONS.find((p) => p.key === period)?.label} Collection
+                </h3>
+                <div className="flex bg-slate-100 p-0.5 rounded-lg text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setSplitMode('AUTO')}
+                    className={`px-2.5 py-1 rounded-md ${
+                      splitMode === 'AUTO' ? 'bg-white text-brand-700 shadow-xs' : 'text-slate-500'
+                    }`}
+                  >
+                    Smart Auto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSplitMode('PERCENT')}
+                    className={`px-2.5 py-1 rounded-md ${
+                      splitMode === 'PERCENT' ? 'bg-white text-brand-700 shadow-xs' : 'text-slate-500'
+                    }`}
+                  >
+                    Custom %
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Total Collection Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  inputMode="decimal"
+                  required
+                  value={collectionRupees}
+                  onChange={(e) => setCollectionRupees(e.target.value)}
+                  onWheel={(e) => e.currentTarget.blur()}
+                  placeholder="e.g. 5000"
+                  className="no-spinner w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-base font-black text-slate-900 focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
+
+              {splitMode === 'PERCENT' && (
+                <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200/70">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">EMI %</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={emiPct}
+                      onChange={(e) => setEmiPct(e.target.value)}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      className="no-spinner w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Insurance %</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={insurancePct}
+                      onChange={(e) => setInsurancePct(e.target.value)}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      className="no-spinner w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Dealer %</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={dealerPct}
+                      onChange={(e) => setDealerPct(e.target.value)}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      className="no-spinner w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Reserve Account (Optional)
+                </label>
+                <select
+                  value={selectedAcc}
+                  onChange={(e) => setSelectedAcc(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium bg-white"
+                >
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.type}) — {formatINR(acc.balance ?? acc.currentBalance ?? 0)}
+                    </option>
+                  ))}
+                </select>
+                <label className="mt-2 flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={depositToAccount}
+                    onChange={(e) => setDepositToAccount(e.target.checked)}
+                    className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                  />
+                  <span>Also add {formatINR(collectionPaise)} to this account balance</span>
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Sunday evening collection"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={saving || collectionPaise <= 0}
+                className="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-xs shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{saving ? 'Saving...' : 'Save Split to Reserve Buckets'}</span>
+              </button>
+            </form>
+
+            {/* Right: 4 Live Split Buckets + Cumulative Saved */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-sm relative overflow-hidden">
+                  <div className="absolute top-0 left-0 right-0 h-1 bg-indigo-500" />
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span className="flex items-center gap-1">
+                      <CreditCard className="w-3.5 h-3.5 text-indigo-500" /> EMI Reserve
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px]">
+                      {pctOf(splitResult.emi)}
+                    </span>
+                  </div>
+                  <p className="text-2xl font-black text-indigo-700 mt-1">{formatINR(splitResult.emi)}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {period} Target: {formatINR(data?.targets.emiTarget || 0)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-sm relative overflow-hidden">
+                  <div className="absolute top-0 left-0 right-0 h-1 bg-sky-500" />
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span className="flex items-center gap-1">
+                      <Shield className="w-3.5 h-3.5 text-sky-500" /> Insurance Reserve
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 text-[10px]">
+                      {pctOf(splitResult.insurance)}
+                    </span>
+                  </div>
+                  <p className="text-2xl font-black text-sky-700 mt-1">{formatINR(splitResult.insurance)}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {period} Target: {formatINR(data?.targets.insuranceTarget || 0)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-sm relative overflow-hidden">
+                  <div className="absolute top-0 left-0 right-0 h-1 bg-amber-500" />
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span className="flex items-center gap-1">
+                      <Building2 className="w-3.5 h-3.5 text-amber-600" /> Dealer Reserve
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px]">
+                      {pctOf(splitResult.dealer)}
+                    </span>
+                  </div>
+                  <p className="text-2xl font-black text-amber-700 mt-1">{formatINR(splitResult.dealer)}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {period} Target: {formatINR(data?.targets.dealerTarget || 0)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
+                  <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span className="flex items-center gap-1">
+                      <PiggyBank className="w-3.5 h-3.5 text-emerald-600" /> Pure Savings
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">
+                      {pctOf(splitResult.savings)}
+                    </span>
+                  </div>
+                  <p className="text-2xl font-black text-emerald-600 mt-1">{formatINR(splitResult.savings)}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Remaining after all reserves</p>
+                </div>
+              </div>
+
+              {/* Cumulative Saved Reserve Totals */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <Wallet className="w-4 h-4 text-brand-600" />
+                    Cumulative Saved Reserve Buckets (All Recorded Splits)
+                  </span>
+                  <span className="text-xs font-bold text-slate-500">
+                    Total Split: {formatINR(data?.reserves.totalCollected || 0)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="p-2.5 bg-indigo-50/70 rounded-xl">
+                    <span className="text-[10px] font-bold text-indigo-700 uppercase">EMI Saved</span>
+                    <p className="text-sm font-black text-indigo-900 mt-0.5">
+                      {formatINR(data?.reserves.totalEmiReserved || 0)}
+                    </p>
+                  </div>
+                  <div className="p-2.5 bg-sky-50/70 rounded-xl">
+                    <span className="text-[10px] font-bold text-sky-700 uppercase">Insurance Saved</span>
+                    <p className="text-sm font-black text-sky-900 mt-0.5">
+                      {formatINR(data?.reserves.totalInsuranceReserved || 0)}
+                    </p>
+                  </div>
+                  <div className="p-2.5 bg-amber-50/70 rounded-xl">
+                    <span className="text-[10px] font-bold text-amber-800 uppercase">Dealer Saved</span>
+                    <p className="text-sm font-black text-amber-900 mt-0.5">
+                      {formatINR(data?.reserves.totalDealerReserved || 0)}
+                    </p>
+                  </div>
+                  <div className="p-2.5 bg-emerald-50/70 rounded-xl">
+                    <span className="text-[10px] font-bold text-emerald-700 uppercase">Pure Savings</span>
+                    <p className="text-sm font-black text-emerald-900 mt-0.5">
+                      {formatINR(data?.reserves.totalSavingsReserved || 0)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Tabs: Obligations Breakdown vs Split History */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+            <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
+              <div className="flex space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('OBLIGATIONS')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    activeTab === 'OBLIGATIONS'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Obligations Breakdown ({period})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('HISTORY')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    activeTab === 'HISTORY'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Saved Split History ({data?.history.length || 0})
+                </button>
+              </div>
+            </div>
+
+            {activeTab === 'OBLIGATIONS' ? (
+              <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                <div className="space-y-2">
+                  <h4 className="font-bold text-indigo-800 uppercase text-[11px]">
+                    Active EMIs ({data?.breakdown.emis.length || 0})
+                  </h4>
+                  {(data?.breakdown.emis || []).length === 0 ? (
+                    <p className="text-slate-400">No active EMIs</p>
+                  ) : (
+                    data?.breakdown.emis.map((item) => (
+                      <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl flex justify-between gap-2">
+                        <span className="font-medium text-slate-700 truncate">{item.name}</span>
+                        <span className="font-bold text-indigo-700 shrink-0">{formatINR(item.periodTarget)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="font-bold text-sky-800 uppercase text-[11px]">
+                    Active Insurance ({data?.breakdown.insurance.length || 0})
+                  </h4>
+                  {(data?.breakdown.insurance || []).length === 0 ? (
+                    <p className="text-slate-400">No active insurance policies</p>
+                  ) : (
+                    data?.breakdown.insurance.map((item) => (
+                      <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl flex justify-between gap-2">
+                        <span className="font-medium text-slate-700 truncate">{item.name}</span>
+                        <span className="font-bold text-sky-700 shrink-0">{formatINR(item.periodTarget)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="font-bold text-amber-800 uppercase text-[11px]">
+                    Pending Dealers ({data?.breakdown.dealers.length || 0})
+                  </h4>
+                  {(data?.breakdown.dealers || []).length === 0 ? (
+                    <p className="text-slate-400">No pending dealer balances</p>
+                  ) : (
+                    data?.breakdown.dealers.map((item) => (
+                      <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl flex justify-between gap-2">
+                        <span className="font-medium text-slate-700 truncate">{item.name}</span>
+                        <span className="font-bold text-amber-700 shrink-0">{formatINR(item.periodTarget)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {(data?.history || []).length === 0 ? (
+                  <p className="p-8 text-center text-xs text-slate-400">No splits recorded yet.</p>
+                ) : (
+                  data?.history.map((h) => (
+                    <div key={h.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-black text-slate-800">{formatINR(h.collectionAmount)}</span>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                            {h.period}
+                          </span>
+                          <span className="text-slate-400">
+                            {new Date(h.createdAt).toLocaleDateString('en-IN')}
+                          </span>
+                        </div>
+                        <p className="text-slate-500 mt-0.5">
+                          EMI: <strong>{formatINR(h.emiAmount)}</strong> • Insurance:{' '}
+                          <strong>{formatINR(h.insuranceAmount)}</strong> • Dealer:{' '}
+                          <strong>{formatINR(h.dealerAmount)}</strong> • Savings:{' '}
+                          <strong className="text-emerald-700">{formatINR(h.savingsAmount)}</strong>
+                          {h.notes ? ` — ${h.notes}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteEntry(h.id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg self-end sm:self-center"
+                        title="Delete Split Entry"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+export default Splitting;

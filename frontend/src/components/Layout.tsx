@@ -27,6 +27,7 @@ import {
   Coins,
   Wallet,
   Calendar,
+  PieChart,
 } from 'lucide-react';
 import QuickAddModal from './QuickAddModal';
 
@@ -69,6 +70,7 @@ const Layout: React.FC = () => {
     { name: 'Chit Funds', path: '/chits', icon: Coins, roles: ['OWNER', 'MANAGER'] },
     { name: 'Personal Income', path: '/personal-income', icon: Wallet, roles: ['OWNER', 'MANAGER'] },
     { name: 'Daily Savings (₹3k)', path: '/daily-savings', icon: Calendar, roles: ['OWNER', 'MANAGER'] },
+    { name: 'Splitting', path: '/splitting', icon: PieChart, roles: ['OWNER', 'MANAGER'] },
     { name: 'Receipts Vault', path: '/receipts', icon: FileText, roles: ['OWNER', 'MANAGER', 'STAFF'] },
     { name: 'Reminders', path: '/reminders', icon: Bell, roles: ['OWNER', 'MANAGER', 'STAFF'] },
     { name: 'Reports & P&L', path: '/reports', icon: BarChart3, roles: ['OWNER', 'MANAGER'] },

@@ -76,6 +76,11 @@ import {
 } from '../controllers/miscController.js';
 import { getCashFlowReport, getProfitLossReport } from '../controllers/reportController.js';
 import { getDailySavings, upsertDailySavingsEntry } from '../controllers/dailySavingsController.js';
+import {
+  getSplittingSummary,
+  recordSplittingEntry,
+  deleteSplittingEntry,
+} from '../controllers/splittingController.js';
 
 const router = Router();
 
@@ -223,5 +228,10 @@ router.get('/audit-logs', requireRoles('OWNER'), getAuditLogs as any);
 router.get('/daily-savings', getDailySavings as any);
 router.post('/daily-savings', requireRoles('OWNER', 'MANAGER'), upsertDailySavingsEntry as any);
 router.put('/daily-savings', requireRoles('OWNER', 'MANAGER'), upsertDailySavingsEntry as any);
+
+// 12. Smart Splitting & Reserve Buckets
+router.get('/splitting/summary', getSplittingSummary as any);
+router.post('/splitting/record', requireRoles('OWNER', 'MANAGER'), recordSplittingEntry as any);
+router.delete('/splitting/:id', requireRoles('OWNER', 'MANAGER'), deleteSplittingEntry as any);
 
 export default router;
