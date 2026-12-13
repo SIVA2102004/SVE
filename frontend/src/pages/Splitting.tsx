@@ -49,6 +49,8 @@ interface SplitSummaryResponse {
     createdAt: string;
     period: SplitPeriod;
     collectionAmount: number;
+    cashAmount?: number;
+    accountAmount?: number;
     emiAmount: number;
     insuranceAmount: number;
     dealerAmount: number;
@@ -69,11 +71,13 @@ const Splitting: React.FC = () => {
   const [saving, setSaving] = useState(false);
 
   // Calculator State
-  const [collectionRupees, setCollectionRupees] = useState('5000');
+  const [cashRupees, setCashRupees] = useState('2000');
+  const [accountRupees, setAccountRupees] = useState('3000');
   const [splitMode, setSplitMode] = useState<'AUTO' | 'PERCENT'>('AUTO');
   const [emiPct, setEmiPct] = useState('20');
   const [insurancePct, setInsurancePct] = useState('10');
   const [dealerPct, setDealerPct] = useState('40');
+  const [selectedCashAcc, setSelectedCashAcc] = useState('');
   const [selectedAcc, setSelectedAcc] = useState('');
   const [depositToAccount, setDepositToAccount] = useState(false);
   const [notes, setNotes] = useState('');
@@ -89,7 +93,16 @@ const Splitting: React.FC = () => {
       setData(sRes.data);
       const accs = Array.isArray(aRes.data) ? aRes.data : aRes.data?.accounts || [];
       setAccounts(accs);
-      if (accs.length > 0 && !selectedAcc) setSelectedAcc(accs[0].id);
+      if (accs.length > 0) {
+        if (!selectedCashAcc) {
+          const cashFirst = accs.find((a: any) => a.type === 'CASH') || accs[0];
+          setSelectedCashAcc(cashFirst.id);
+        }
+        if (!selectedAcc) {
+          const bankFirst = accs.find((a: any) => a.type !== 'CASH') || accs[0];
+          setSelectedAcc(bankFirst.id);
+        }
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -173,7 +186,9 @@ const Splitting: React.FC = () => {
     };
   }, [data, period]);
 
-  const collectionPaise = Math.max(0, Math.round((parseFloat(collectionRupees) || 0) * 100));
+  const cashPaise = Math.max(0, Math.round((parseFloat(cashRupees) || 0) * 100));
+  const accountPaise = Math.max(0, Math.round((parseFloat(accountRupees) || 0) * 100));
+  const collectionPaise = cashPaise + accountPaise;
 
   const splitResult = useMemo(() => {
     const targets = computedView.targets;
@@ -230,11 +245,14 @@ const Splitting: React.FC = () => {
     try {
       await api.post('/splitting/record', {
         collectionRupees: collectionPaise / 100,
+        cashRupees: cashPaise / 100,
+        accountRupees: accountPaise / 100,
         period,
         emiRupees: splitResult.emi / 100,
         insuranceRupees: splitResult.insurance / 100,
         dealerRupees: splitResult.dealer / 100,
         savingsRupees: splitResult.savings / 100,
+        cashAccountId: selectedCashAcc || undefined,
         paymentAccountId: selectedAcc || undefined,
         depositToAccount,
         notes,
@@ -333,21 +351,42 @@ const Splitting: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  Total Collection Amount (₹) *
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  inputMode="decimal"
-                  required
-                  value={collectionRupees}
-                  onChange={(e) => setCollectionRupees(e.target.value)}
-                  onWheel={(e) => e.currentTarget.blur()}
-                  placeholder="e.g. 5000"
-                  className="no-spinner w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-base font-black text-slate-900 focus:ring-2 focus:ring-brand-500"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Cash Collection (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    value={cashRupees}
+                    onChange={(e) => setCashRupees(e.target.value)}
+                    onWheel={(e) => e.currentTarget.blur()}
+                    placeholder="e.g. 2000"
+                    className="no-spinner w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-black text-slate-900 focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Account / UPI (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    value={accountRupees}
+                    onChange={(e) => setAccountRupees(e.target.value)}
+                    onWheel={(e) => e.currentTarget.blur()}
+                    placeholder="e.g. 3000"
+                    className="no-spinner w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-black text-slate-900 focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2 bg-slate-900 text-white rounded-xl flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-300">Combined Total (Cash + Account):</span>
+                <span className="text-base font-black text-emerald-400">{formatINR(collectionPaise)}</span>
               </div>
 
               {splitMode === 'PERCENT' && (
@@ -388,29 +427,51 @@ const Splitting: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  Reserve Account (Optional)
-                </label>
-                <select
-                  value={selectedAcc}
-                  onChange={(e) => setSelectedAcc(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium bg-white"
-                >
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.type}) — {formatINR(acc.balance ?? acc.currentBalance ?? 0)}
-                    </option>
-                  ))}
-                </select>
-                <label className="mt-2 flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                      Cash Account
+                    </label>
+                    <select
+                      value={selectedCashAcc}
+                      onChange={(e) => setSelectedCashAcc(e.target.value)}
+                      className="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs font-medium bg-white"
+                    >
+                      {accounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} ({formatINR(acc.balance ?? acc.currentBalance ?? 0)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                      Bank / UPI Account
+                    </label>
+                    <select
+                      value={selectedAcc}
+                      onChange={(e) => setSelectedAcc(e.target.value)}
+                      className="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs font-medium bg-white"
+                    >
+                      {accounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} ({formatINR(acc.balance ?? acc.currentBalance ?? 0)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={depositToAccount}
                     onChange={(e) => setDepositToAccount(e.target.checked)}
                     className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
                   />
-                  <span>Also add {formatINR(collectionPaise)} to this account balance</span>
+                  <span>
+                    Credit Cash ({formatINR(cashPaise)}) &amp; Bank ({formatINR(accountPaise)}) balances
+                  </span>
                 </label>
               </div>
 
@@ -502,6 +563,45 @@ const Splitting: React.FC = () => {
                   <p className="text-[11px] text-slate-500 mt-0.5">Remaining after all reserves</p>
                 </div>
               </div>
+
+              {/* Cash vs Account Keeping Guide */}
+              {(() => {
+                const bankNeeded = splitResult.emi + splitResult.insurance;
+                const cashTransferNeeded = Math.max(0, bankNeeded - accountPaise);
+                const keepInAccount = Math.min(accountPaise, bankNeeded);
+                const extraInAccount = Math.max(0, accountPaise - bankNeeded);
+                const keepInCash = Math.max(0, cashPaise - cashTransferNeeded);
+                return (
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black uppercase tracking-wider text-slate-700">
+                        Where To Keep (Cash vs Account Guide)
+                      </span>
+                      <span className="text-[11px] font-bold text-indigo-700">
+                        Bank Need (EMI + Ins): {formatINR(bankNeeded)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Keep in Bank / Account</span>
+                        <p className="text-sm font-black text-indigo-700 mt-0.5">{formatINR(keepInAccount + extraInAccount)}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {cashTransferNeeded > 0
+                            ? `Deposit ${formatINR(cashTransferNeeded)} from Cash to cover EMI + Insurance`
+                            : `${formatINR(keepInAccount)} reserved for EMI + Ins`}
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Keep in Cash (Hand)</span>
+                        <p className="text-sm font-black text-emerald-700 mt-0.5">{formatINR(keepInCash)}</p>
+                        <p className="text-[11px] text-slate-500">
+                          For Dealers ({formatINR(splitResult.dealer)}) &amp; Cash Savings
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Cumulative Saved Reserve Totals */}
               <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">

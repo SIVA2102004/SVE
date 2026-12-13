@@ -155,6 +155,8 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         createdAt: log.createdAt,
         period: parsed.period || 'DAY',
         collectionAmount: col,
+        cashAmount: Number(parsed.cashPaise) || 0,
+        accountAmount: Number(parsed.accountPaise) || 0,
         emiAmount: emi,
         insuranceAmount: ins,
         dealerAmount: dlr,
@@ -196,17 +198,24 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
   try {
     const {
       collectionRupees,
+      cashRupees = 0,
+      accountRupees = 0,
       period = 'DAY',
       emiRupees = 0,
       insuranceRupees = 0,
       dealerRupees = 0,
       savingsRupees = 0,
+      cashAccountId,
       paymentAccountId,
       depositToAccount = false,
       notes,
     } = req.body;
 
-    const collectionPaise = rupeesToPaise(collectionRupees);
+    const cashPaise = Math.max(0, rupeesToPaise(cashRupees));
+    const accountPaise = Math.max(0, rupeesToPaise(accountRupees));
+    const fallbackTotal = Math.max(0, rupeesToPaise(collectionRupees || 0));
+    const collectionPaise = cashPaise + accountPaise > 0 ? cashPaise + accountPaise : fallbackTotal;
+
     if (!Number.isFinite(collectionPaise) || collectionPaise <= 0) {
       return res.status(400).json({ success: false, message: 'Collection amount must be greater than zero.' });
     }
@@ -218,14 +227,30 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
 
     const result = await prisma.$transaction(async (tx) => {
       let accountName: string | null = null;
+      let cashAccountName: string | null = null;
+
+      if (cashAccountId) {
+        const cAcc = await tx.paymentMethodAccount.findUnique({ where: { id: cashAccountId } });
+        if (cAcc) {
+          cashAccountName = cAcc.name;
+          if (depositToAccount && cashPaise > 0) {
+            await tx.paymentMethodAccount.update({
+              where: { id: cashAccountId },
+              data: { currentBalance: { increment: cashPaise } },
+            });
+          }
+        }
+      }
+
       if (paymentAccountId) {
         const acc = await tx.paymentMethodAccount.findUnique({ where: { id: paymentAccountId } });
         if (acc) {
           accountName = acc.name;
-          if (depositToAccount) {
+          const creditAmount = cashAccountId ? accountPaise : collectionPaise;
+          if (depositToAccount && creditAmount > 0) {
             await tx.paymentMethodAccount.update({
               where: { id: paymentAccountId },
-              data: { currentBalance: { increment: collectionPaise } },
+              data: { currentBalance: { increment: creditAmount } },
             });
           }
         }
@@ -237,14 +262,17 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
           userEmail: req.user!.email,
           action: 'COLLECTION_SPLIT_RECORDED',
           entityType: 'SPLITTING',
-          entityId: paymentAccountId || 'VIRTUAL_RESERVE',
+          entityId: paymentAccountId || cashAccountId || 'VIRTUAL_RESERVE',
           amount: collectionPaise,
           details: JSON.stringify({
             period: VALID_PERIODS.has(period) ? period : 'DAY',
+            cashPaise,
+            accountPaise,
             emiPaise,
             insurancePaise,
             dealerPaise,
             savingsPaise,
+            cashAccountName,
             accountName,
             depositToAccount: Boolean(depositToAccount),
             notes: notes ? String(notes).trim() : '',
