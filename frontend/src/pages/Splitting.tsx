@@ -13,6 +13,8 @@ import {
   Shield,
   Building2,
   PiggyBank,
+  Home,
+  Plus,
 } from 'lucide-react';
 
 type SplitPeriod = 'DAY' | 'MONTH' | 'HALF_YEARLY' | 'YEARLY';
@@ -30,6 +32,7 @@ interface SplitSummaryResponse {
     emiTarget: number;
     insuranceTarget: number;
     dealerTarget: number;
+    rentTarget: number;
     totalObligationTarget: number;
   };
   reserves: {
@@ -37,12 +40,14 @@ interface SplitSummaryResponse {
     totalEmiReserved: number;
     totalInsuranceReserved: number;
     totalDealerReserved: number;
+    totalRentReserved: number;
     totalSavingsReserved: number;
   };
   breakdown: {
     emis: Array<{ id: string; name: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
     insurance: Array<{ id: string; name: string; frequency: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
     dealers: Array<{ id: string; name: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
+    fixedBills?: Array<{ id: string; name: string; scope: string; baseAmount: number; periodTarget: number }>;
   };
   history: Array<{
     id: string;
@@ -54,6 +59,7 @@ interface SplitSummaryResponse {
     emiAmount: number;
     insuranceAmount: number;
     dealerAmount: number;
+    rentAmount?: number;
     savingsAmount: number;
     notes: string;
     accountName: string | null;
@@ -76,7 +82,10 @@ const Splitting: React.FC = () => {
   const [splitMode, setSplitMode] = useState<'AUTO' | 'PERCENT'>('AUTO');
   const [emiPct, setEmiPct] = useState('20');
   const [insurancePct, setInsurancePct] = useState('10');
-  const [dealerPct, setDealerPct] = useState('40');
+  const [dealerPct, setDealerPct] = useState('35');
+  const [rentPct, setRentPct] = useState('10');
+  const [billName, setBillName] = useState('Shop Rent');
+  const [billMonthlyRupees, setBillMonthlyRupees] = useState('');
   const [selectedCashAcc, setSelectedCashAcc] = useState('');
   const [selectedAcc, setSelectedAcc] = useState('');
   const [depositToAccount, setDepositToAccount] = useState(false);
@@ -121,8 +130,8 @@ const Splitting: React.FC = () => {
   const computedView = useMemo(() => {
     if (!data) {
       return {
-        targets: { emiTarget: 0, insuranceTarget: 0, dealerTarget: 0, totalObligationTarget: 0 },
-        breakdown: { emis: [], insurance: [], dealers: [] },
+        targets: { emiTarget: 0, insuranceTarget: 0, dealerTarget: 0, rentTarget: 0, totalObligationTarget: 0 },
+        breakdown: { emis: [], insurance: [], dealers: [], fixedBills: [] },
       };
     }
 
@@ -171,18 +180,27 @@ const Splitting: React.FC = () => {
       return { ...d, periodTarget };
     });
 
+    const fixedBills = (data.breakdown?.fixedBills || []).map((b) => {
+      const m = b.baseAmount;
+      const periodTarget =
+        period === 'DAY' ? Math.round(m / 30) : period === 'MONTH' ? m : period === 'HALF_YEARLY' ? m * 6 : m * 12;
+      return { ...b, periodTarget };
+    });
+
     const emiTarget = emis.reduce((s, i) => s + i.periodTarget, 0);
     const insuranceTarget = insurance.reduce((s, i) => s + i.periodTarget, 0);
     const dealerTarget = dealers.reduce((s, i) => s + i.periodTarget, 0);
+    const rentTarget = fixedBills.reduce((s, i) => s + i.periodTarget, 0);
 
     return {
       targets: {
         emiTarget,
         insuranceTarget,
         dealerTarget,
-        totalObligationTarget: emiTarget + insuranceTarget + dealerTarget,
+        rentTarget,
+        totalObligationTarget: emiTarget + insuranceTarget + dealerTarget + rentTarget,
       },
-      breakdown: { emis, insurance, dealers },
+      breakdown: { emis, insurance, dealers, fixedBills },
     };
   }, [data, period]);
 
@@ -194,43 +212,47 @@ const Splitting: React.FC = () => {
     const targets = computedView.targets;
 
     if (collectionPaise <= 0) {
-      return { emi: 0, insurance: 0, dealer: 0, savings: 0 };
+      return { emi: 0, insurance: 0, dealer: 0, rent: 0, savings: 0 };
     }
 
     if (splitMode === 'PERCENT') {
       const eP = Math.max(0, parseFloat(emiPct) || 0);
       const iP = Math.max(0, parseFloat(insurancePct) || 0);
       const dP = Math.max(0, parseFloat(dealerPct) || 0);
-      const totalP = eP + iP + dP;
+      const rP = Math.max(0, parseFloat(rentPct) || 0);
+      const totalP = eP + iP + dP + rP;
       const factor = totalP > 100 ? 100 / totalP : 1;
 
       const emi = Math.round(collectionPaise * ((eP * factor) / 100));
       const insurance = Math.round(collectionPaise * ((iP * factor) / 100));
       const dealer = Math.round(collectionPaise * ((dP * factor) / 100));
-      const savings = Math.max(0, collectionPaise - (emi + insurance + dealer));
-      return { emi, insurance, dealer, savings };
+      const rent = Math.round(collectionPaise * ((rP * factor) / 100));
+      const savings = Math.max(0, collectionPaise - (emi + insurance + dealer + rent));
+      return { emi, insurance, dealer, rent, savings };
     }
 
     // AUTO mode: reserve exact period targets; if collection < total target, scale proportionally
     const totalNeed = targets.totalObligationTarget;
     if (totalNeed <= 0) {
-      return { emi: 0, insurance: 0, dealer: 0, savings: collectionPaise };
+      return { emi: 0, insurance: 0, dealer: 0, rent: 0, savings: collectionPaise };
     }
 
     if (collectionPaise >= totalNeed) {
       const emi = targets.emiTarget;
       const insurance = targets.insuranceTarget;
       const dealer = targets.dealerTarget;
-      const savings = collectionPaise - (emi + insurance + dealer);
-      return { emi, insurance, dealer, savings };
+      const rent = targets.rentTarget;
+      const savings = collectionPaise - (emi + insurance + dealer + rent);
+      return { emi, insurance, dealer, rent, savings };
     }
 
     const ratio = collectionPaise / totalNeed;
     const emi = Math.round(targets.emiTarget * ratio);
     const insurance = Math.round(targets.insuranceTarget * ratio);
-    const dealer = Math.max(0, collectionPaise - emi - insurance);
-    return { emi, insurance, dealer, savings: 0 };
-  }, [collectionPaise, data, splitMode, emiPct, insurancePct, dealerPct]);
+    const dealer = Math.round(targets.dealerTarget * ratio);
+    const rent = Math.max(0, collectionPaise - emi - insurance - dealer);
+    return { emi, insurance, dealer, rent, savings: 0 };
+  }, [collectionPaise, computedView, splitMode, emiPct, insurancePct, dealerPct, rentPct]);
 
   const pctOf = (part: number) =>
     collectionPaise > 0 ? `${((part / collectionPaise) * 100).toFixed(1)}%` : '0%';
@@ -251,6 +273,7 @@ const Splitting: React.FC = () => {
         emiRupees: splitResult.emi / 100,
         insuranceRupees: splitResult.insurance / 100,
         dealerRupees: splitResult.dealer / 100,
+        rentRupees: splitResult.rent / 100,
         savingsRupees: splitResult.savings / 100,
         cashAccountId: selectedCashAcc || undefined,
         paymentAccountId: selectedAcc || undefined,
@@ -263,6 +286,32 @@ const Splitting: React.FC = () => {
       alert(err.response?.data?.message || 'Failed to save split entry');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddFixedBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(billMonthlyRupees);
+    if (!billName.trim() || !amt || amt <= 0) return;
+    try {
+      await api.post('/splitting/fixed-bills', {
+        name: billName.trim(),
+        monthlyRupees: amt,
+        scope: scope === 'PERSONAL' ? 'PERSONAL' : 'BUSINESS',
+      });
+      setBillMonthlyRupees('');
+      await fetchSummary();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to add monthly fixed bill');
+    }
+  };
+
+  const handleDeleteFixedBill = async (id: string) => {
+    try {
+      await api.delete(`/splitting/fixed-bills/${id}`);
+      await fetchSummary();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to delete fixed bill');
     }
   };
 
@@ -390,7 +439,7 @@ const Splitting: React.FC = () => {
               </div>
 
               {splitMode === 'PERCENT' && (
-                <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200/70">
+                <div className="grid grid-cols-4 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200/70">
                   <div>
                     <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">EMI %</label>
                     <input
@@ -420,6 +469,17 @@ const Splitting: React.FC = () => {
                       step="any"
                       value={dealerPct}
                       onChange={(e) => setDealerPct(e.target.value)}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      className="no-spinner w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Rent %</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={rentPct}
+                      onChange={(e) => setRentPct(e.target.value)}
                       onWheel={(e) => e.currentTarget.blur()}
                       className="no-spinner w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-bold"
                     />
@@ -549,7 +609,23 @@ const Splitting: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
+                <div className="bg-white p-4 rounded-2xl border border-purple-200/80 shadow-sm relative overflow-hidden">
+                  <div className="absolute top-0 left-0 right-0 h-1 bg-purple-500" />
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span className="flex items-center gap-1">
+                      <Home className="w-3.5 h-3.5 text-purple-600" /> Shop Rent &amp; Bills
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[10px]">
+                      {pctOf(splitResult.rent)}
+                    </span>
+                  </div>
+                  <p className="text-2xl font-black text-purple-700 mt-1">{formatINR(splitResult.rent)}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {period} Target: {formatINR(computedView.targets.rentTarget)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm relative overflow-hidden col-span-2 sm:col-span-1">
                   <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
                   <div className="flex items-center justify-between text-xs font-bold text-slate-500">
                     <span className="flex items-center gap-1">
@@ -614,7 +690,7 @@ const Splitting: React.FC = () => {
                     Total Split: {formatINR(data?.reserves.totalCollected || 0)}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
                   <div className="p-2.5 bg-indigo-50/70 rounded-xl">
                     <span className="text-[10px] font-bold text-indigo-700 uppercase">EMI Saved</span>
                     <p className="text-sm font-black text-indigo-900 mt-0.5">
@@ -633,7 +709,13 @@ const Splitting: React.FC = () => {
                       {formatINR(data?.reserves.totalDealerReserved || 0)}
                     </p>
                   </div>
-                  <div className="p-2.5 bg-emerald-50/70 rounded-xl">
+                  <div className="p-2.5 bg-purple-50/70 rounded-xl">
+                    <span className="text-[10px] font-bold text-purple-800 uppercase">Rent Saved</span>
+                    <p className="text-sm font-black text-purple-900 mt-0.5">
+                      {formatINR(data?.reserves.totalRentReserved || 0)}
+                    </p>
+                  </div>
+                  <div className="p-2.5 bg-emerald-50/70 rounded-xl col-span-2 sm:col-span-1">
                     <span className="text-[10px] font-bold text-emerald-700 uppercase">Pure Savings</span>
                     <p className="text-sm font-black text-emerald-900 mt-0.5">
                       {formatINR(data?.reserves.totalSavingsReserved || 0)}
@@ -674,7 +756,61 @@ const Splitting: React.FC = () => {
             </div>
 
             {activeTab === 'OBLIGATIONS' ? (
-              <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                <div className="space-y-2">
+                  <h4 className="font-bold text-purple-800 uppercase text-[11px] flex items-center justify-between">
+                    <span>Shop Rent &amp; Fixed Bills ({computedView.breakdown.fixedBills.length})</span>
+                  </h4>
+                  <form onSubmit={handleAddFixedBill} className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={billName}
+                      onChange={(e) => setBillName(e.target.value)}
+                      placeholder="Shop Rent"
+                      className="flex-1 min-w-0 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px]"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      inputMode="decimal"
+                      value={billMonthlyRupees}
+                      onChange={(e) => setBillMonthlyRupees(e.target.value)}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      placeholder="₹/mo"
+                      className="no-spinner w-20 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-bold"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg shrink-0"
+                      title="Add Monthly Fixed Bill"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                  {computedView.breakdown.fixedBills.length === 0 ? (
+                    <p className="text-slate-400">Add your monthly Shop Rent above</p>
+                  ) : (
+                    computedView.breakdown.fixedBills.map((item) => (
+                      <div key={item.id} className="p-2.5 bg-purple-50/60 rounded-xl flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-medium text-slate-700 truncate block">{item.name}</span>
+                          <span className="text-[10px] text-slate-400">{formatINR(item.baseAmount)}/mo</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-bold text-purple-700">{formatINR(item.periodTarget)}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFixedBill(item.id)}
+                            className="text-slate-400 hover:text-rose-600"
+                            title="Remove"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
                 <div className="space-y-2">
                   <h4 className="font-bold text-indigo-800 uppercase text-[11px]">
                     Active EMIs ({computedView.breakdown.emis.length})

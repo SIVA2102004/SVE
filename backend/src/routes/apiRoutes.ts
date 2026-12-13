@@ -80,6 +80,8 @@ import {
   getSplittingSummary,
   recordSplittingEntry,
   deleteSplittingEntry,
+  addFixedBill,
+  deleteFixedBill,
 } from '../controllers/splittingController.js';
 
 const router = Router();
@@ -233,5 +235,7 @@ router.put('/daily-savings', requireRoles('OWNER', 'MANAGER'), upsertDailySaving
 router.get('/splitting/summary', getSplittingSummary as any);
 router.post('/splitting/record', requireRoles('OWNER', 'MANAGER'), recordSplittingEntry as any);
 router.delete('/splitting/:id', requireRoles('OWNER', 'MANAGER'), deleteSplittingEntry as any);
+router.post('/splitting/fixed-bills', requireRoles('OWNER', 'MANAGER'), addFixedBill as any);
+router.delete('/splitting/fixed-bills/:id', requireRoles('OWNER', 'MANAGER'), deleteFixedBill as any);
 
 export default router;

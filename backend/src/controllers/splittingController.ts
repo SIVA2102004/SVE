@@ -40,7 +40,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
     const scopeWhere =
       scopeParam === 'PERSONAL' || scopeParam === 'BUSINESS' ? { scope: scopeParam } : {};
 
-    const [loans, policies, dealers, splitLogs] = await Promise.all([
+    const [loans, policies, dealers, splitLogs, fixedBillLogs] = await Promise.all([
       prisma.loan.findMany({
         where: { status: 'ACTIVE', ...scopeWhere },
         include: {
@@ -66,6 +66,10 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         where: { entityType: 'SPLITTING', action: 'COLLECTION_SPLIT_RECORDED' },
         orderBy: { createdAt: 'desc' },
         take: 100,
+      }),
+      prisma.auditLog.findMany({
+        where: { entityType: 'SPLITTING_FIXED_BILL', action: 'FIXED_BILL_CONFIG' },
+        orderBy: { createdAt: 'desc' },
       }),
     ]);
 
@@ -120,15 +124,37 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
       };
     });
 
+    const fixedBillItems = fixedBillLogs
+      .map((b) => {
+        let parsed: any = {};
+        try {
+          parsed = b.details ? JSON.parse(b.details) : {};
+        } catch {
+          parsed = {};
+        }
+        const monthlyAmount = b.amount || 0;
+        const itemScope = String(parsed.scope || 'BUSINESS').toUpperCase();
+        return {
+          id: b.id,
+          name: parsed.name || 'Shop Rent',
+          scope: itemScope,
+          baseAmount: monthlyAmount,
+          periodTarget: scaleMonthlyAmountToPeriod(monthlyAmount, period),
+        };
+      })
+      .filter((b) => scopeParam === 'OVERALL' || b.scope === scopeParam);
+
     const emiTarget = emiItems.reduce((sum, i) => sum + i.periodTarget, 0);
     const insuranceTarget = insuranceItems.reduce((sum, i) => sum + i.periodTarget, 0);
     const dealerTarget = dealerItems.reduce((sum, i) => sum + i.periodTarget, 0);
-    const totalObligationTarget = emiTarget + insuranceTarget + dealerTarget;
+    const rentTarget = fixedBillItems.reduce((sum, i) => sum + i.periodTarget, 0);
+    const totalObligationTarget = emiTarget + insuranceTarget + dealerTarget + rentTarget;
 
     let totalCollected = 0;
     let totalEmiReserved = 0;
     let totalInsuranceReserved = 0;
     let totalDealerReserved = 0;
+    let totalRentReserved = 0;
     let totalSavingsReserved = 0;
 
     const history = splitLogs.map((log) => {
@@ -142,12 +168,14 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
       const emi = Number(parsed.emiPaise) || 0;
       const ins = Number(parsed.insurancePaise) || 0;
       const dlr = Number(parsed.dealerPaise) || 0;
+      const rnt = Number(parsed.rentPaise) || 0;
       const sav = Number(parsed.savingsPaise) || 0;
 
       totalCollected += col;
       totalEmiReserved += emi;
       totalInsuranceReserved += ins;
       totalDealerReserved += dlr;
+      totalRentReserved += rnt;
       totalSavingsReserved += sav;
 
       return {
@@ -160,6 +188,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         emiAmount: emi,
         insuranceAmount: ins,
         dealerAmount: dlr,
+        rentAmount: rnt,
         savingsAmount: sav,
         notes: parsed.notes || '',
         accountName: parsed.accountName || null,
@@ -173,6 +202,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         emiTarget,
         insuranceTarget,
         dealerTarget,
+        rentTarget,
         totalObligationTarget,
       },
       reserves: {
@@ -180,12 +210,14 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         totalEmiReserved,
         totalInsuranceReserved,
         totalDealerReserved,
+        totalRentReserved,
         totalSavingsReserved,
       },
       breakdown: {
         emis: emiItems,
         insurance: insuranceItems,
         dealers: dealerItems,
+        fixedBills: fixedBillItems,
       },
       history,
     });
@@ -204,6 +236,7 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
       emiRupees = 0,
       insuranceRupees = 0,
       dealerRupees = 0,
+      rentRupees = 0,
       savingsRupees = 0,
       cashAccountId,
       paymentAccountId,
@@ -223,6 +256,7 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
     const emiPaise = Math.max(0, rupeesToPaise(emiRupees));
     const insurancePaise = Math.max(0, rupeesToPaise(insuranceRupees));
     const dealerPaise = Math.max(0, rupeesToPaise(dealerRupees));
+    const rentPaise = Math.max(0, rupeesToPaise(rentRupees));
     const savingsPaise = Math.max(0, rupeesToPaise(savingsRupees));
 
     const result = await prisma.$transaction(async (tx) => {
@@ -271,6 +305,7 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
             emiPaise,
             insurancePaise,
             dealerPaise,
+            rentPaise,
             savingsPaise,
             cashAccountName,
             accountName,
@@ -298,6 +333,47 @@ export const deleteSplittingEntry = async (req: AuthRequest, res: Response) => {
     });
     broadcastEvent('splitting_updated', { id });
     res.json({ success: true, message: 'Split record removed.' });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const addFixedBill = async (req: AuthRequest, res: Response) => {
+  try {
+    const { name = 'Shop Rent', monthlyRupees, scope = 'BUSINESS' } = req.body;
+    const monthlyPaise = rupeesToPaise(monthlyRupees);
+    if (!Number.isFinite(monthlyPaise) || monthlyPaise <= 0) {
+      return res.status(400).json({ success: false, message: 'Monthly amount must be greater than zero.' });
+    }
+    const entry = await prisma.auditLog.create({
+      data: {
+        userId: req.user!.id,
+        userEmail: req.user!.email,
+        action: 'FIXED_BILL_CONFIG',
+        entityType: 'SPLITTING_FIXED_BILL',
+        entityId: String(scope).toUpperCase(),
+        amount: monthlyPaise,
+        details: JSON.stringify({
+          name: String(name).trim() || 'Shop Rent',
+          scope: String(scope).toUpperCase() === 'PERSONAL' ? 'PERSONAL' : 'BUSINESS',
+        }),
+      },
+    });
+    broadcastEvent('splitting_updated', entry);
+    res.status(201).json({ success: true, entry });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteFixedBill = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    await prisma.auditLog.deleteMany({
+      where: { id, entityType: 'SPLITTING_FIXED_BILL', action: 'FIXED_BILL_CONFIG' },
+    });
+    broadcastEvent('splitting_updated', { id });
+    res.json({ success: true, message: 'Fixed bill removed.' });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
   }
