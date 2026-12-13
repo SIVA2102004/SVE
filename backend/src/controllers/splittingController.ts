@@ -40,7 +40,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
     const scopeWhere =
       scopeParam === 'PERSONAL' || scopeParam === 'BUSINESS' ? { scope: scopeParam } : {};
 
-    const [loans, policies, dealers, splitLogs, fixedBillLogs] = await Promise.all([
+    const [loans, policies, dealers, splitLogs, fixedBillLogs, activeStaff] = await Promise.all([
       prisma.loan.findMany({
         where: { status: 'ACTIVE', ...scopeWhere },
         include: {
@@ -71,6 +71,12 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         where: { entityType: 'SPLITTING_FIXED_BILL', action: 'FIXED_BILL_CONFIG' },
         orderBy: { createdAt: 'desc' },
       }),
+      scopeParam === 'PERSONAL'
+        ? Promise.resolve([])
+        : prisma.staff.findMany({
+            where: { status: 'ACTIVE' },
+            orderBy: { name: 'asc' },
+          }),
     ]);
 
     const nowMs = Date.now();
@@ -144,17 +150,26 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
       })
       .filter((b) => scopeParam === 'OVERALL' || b.scope === scopeParam);
 
+    const staffItems = activeStaff.map((s) => ({
+      id: s.id,
+      name: s.name,
+      baseAmount: s.monthlySalary,
+      periodTarget: scaleMonthlyAmountToPeriod(s.monthlySalary, period),
+    }));
+
     const emiTarget = emiItems.reduce((sum, i) => sum + i.periodTarget, 0);
     const insuranceTarget = insuranceItems.reduce((sum, i) => sum + i.periodTarget, 0);
     const dealerTarget = dealerItems.reduce((sum, i) => sum + i.periodTarget, 0);
     const rentTarget = fixedBillItems.reduce((sum, i) => sum + i.periodTarget, 0);
-    const totalObligationTarget = emiTarget + insuranceTarget + dealerTarget + rentTarget;
+    const staffTarget = staffItems.reduce((sum, i) => sum + i.periodTarget, 0);
+    const totalObligationTarget = emiTarget + insuranceTarget + dealerTarget + rentTarget + staffTarget;
 
     let totalCollected = 0;
     let totalEmiReserved = 0;
     let totalInsuranceReserved = 0;
     let totalDealerReserved = 0;
     let totalRentReserved = 0;
+    let totalStaffReserved = 0;
     let totalSavingsReserved = 0;
 
     const history = splitLogs.map((log) => {
@@ -169,6 +184,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
       const ins = Number(parsed.insurancePaise) || 0;
       const dlr = Number(parsed.dealerPaise) || 0;
       const rnt = Number(parsed.rentPaise) || 0;
+      const stf = Number(parsed.staffPaise) || 0;
       const sav = Number(parsed.savingsPaise) || 0;
 
       totalCollected += col;
@@ -176,6 +192,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
       totalInsuranceReserved += ins;
       totalDealerReserved += dlr;
       totalRentReserved += rnt;
+      totalStaffReserved += stf;
       totalSavingsReserved += sav;
 
       return {
@@ -189,6 +206,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         insuranceAmount: ins,
         dealerAmount: dlr,
         rentAmount: rnt,
+        staffAmount: stf,
         savingsAmount: sav,
         notes: parsed.notes || '',
         accountName: parsed.accountName || null,
@@ -203,6 +221,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         insuranceTarget,
         dealerTarget,
         rentTarget,
+        staffTarget,
         totalObligationTarget,
       },
       reserves: {
@@ -211,6 +230,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         totalInsuranceReserved,
         totalDealerReserved,
         totalRentReserved,
+        totalStaffReserved,
         totalSavingsReserved,
       },
       breakdown: {
@@ -218,6 +238,7 @@ export const getSplittingSummary = async (req: AuthRequest, res: Response) => {
         insurance: insuranceItems,
         dealers: dealerItems,
         fixedBills: fixedBillItems,
+        staff: staffItems,
       },
       history,
     });
@@ -237,6 +258,7 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
       insuranceRupees = 0,
       dealerRupees = 0,
       rentRupees = 0,
+      staffRupees = 0,
       savingsRupees = 0,
       cashAccountId,
       paymentAccountId,
@@ -257,6 +279,7 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
     const insurancePaise = Math.max(0, rupeesToPaise(insuranceRupees));
     const dealerPaise = Math.max(0, rupeesToPaise(dealerRupees));
     const rentPaise = Math.max(0, rupeesToPaise(rentRupees));
+    const staffPaise = Math.max(0, rupeesToPaise(staffRupees));
     const savingsPaise = Math.max(0, rupeesToPaise(savingsRupees));
 
     const result = await prisma.$transaction(async (tx) => {
@@ -306,6 +329,7 @@ export const recordSplittingEntry = async (req: AuthRequest, res: Response) => {
             insurancePaise,
             dealerPaise,
             rentPaise,
+            staffPaise,
             savingsPaise,
             cashAccountName,
             accountName,

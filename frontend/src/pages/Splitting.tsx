@@ -15,6 +15,7 @@ import {
   PiggyBank,
   Home,
   Plus,
+  UserCheck,
 } from 'lucide-react';
 
 type SplitPeriod = 'DAY' | 'MONTH' | 'HALF_YEARLY' | 'YEARLY';
@@ -33,6 +34,7 @@ interface SplitSummaryResponse {
     insuranceTarget: number;
     dealerTarget: number;
     rentTarget: number;
+    staffTarget: number;
     totalObligationTarget: number;
   };
   reserves: {
@@ -41,6 +43,7 @@ interface SplitSummaryResponse {
     totalInsuranceReserved: number;
     totalDealerReserved: number;
     totalRentReserved: number;
+    totalStaffReserved: number;
     totalSavingsReserved: number;
   };
   breakdown: {
@@ -48,6 +51,7 @@ interface SplitSummaryResponse {
     insurance: Array<{ id: string; name: string; frequency: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
     dealers: Array<{ id: string; name: string; baseAmount: number; periodTarget: number; nextDueDate: string | null }>;
     fixedBills?: Array<{ id: string; name: string; scope: string; baseAmount: number; periodTarget: number }>;
+    staff?: Array<{ id: string; name: string; baseAmount: number; periodTarget: number }>;
   };
   history: Array<{
     id: string;
@@ -82,8 +86,9 @@ const Splitting: React.FC = () => {
   const [splitMode, setSplitMode] = useState<'AUTO' | 'PERCENT'>('AUTO');
   const [emiPct, setEmiPct] = useState('20');
   const [insurancePct, setInsurancePct] = useState('10');
-  const [dealerPct, setDealerPct] = useState('35');
+  const [dealerPct, setDealerPct] = useState('30');
   const [rentPct, setRentPct] = useState('10');
+  const [staffPct, setStaffPct] = useState('10');
   const [billName, setBillName] = useState('Shop Rent');
   const [billMonthlyRupees, setBillMonthlyRupees] = useState('');
   const [selectedCashAcc, setSelectedCashAcc] = useState('');
@@ -130,8 +135,8 @@ const Splitting: React.FC = () => {
   const computedView = useMemo(() => {
     if (!data) {
       return {
-        targets: { emiTarget: 0, insuranceTarget: 0, dealerTarget: 0, rentTarget: 0, totalObligationTarget: 0 },
-        breakdown: { emis: [], insurance: [], dealers: [], fixedBills: [] },
+        targets: { emiTarget: 0, insuranceTarget: 0, dealerTarget: 0, rentTarget: 0, staffTarget: 0, totalObligationTarget: 0 },
+        breakdown: { emis: [], insurance: [], dealers: [], fixedBills: [], staff: [] },
       };
     }
 
@@ -187,10 +192,18 @@ const Splitting: React.FC = () => {
       return { ...b, periodTarget };
     });
 
+    const staff = (data.breakdown?.staff || []).map((s) => {
+      const m = s.baseAmount;
+      const periodTarget =
+        period === 'DAY' ? Math.round(m / 30) : period === 'MONTH' ? m : period === 'HALF_YEARLY' ? m * 6 : m * 12;
+      return { ...s, periodTarget };
+    });
+
     const emiTarget = emis.reduce((s, i) => s + i.periodTarget, 0);
     const insuranceTarget = insurance.reduce((s, i) => s + i.periodTarget, 0);
     const dealerTarget = dealers.reduce((s, i) => s + i.periodTarget, 0);
     const rentTarget = fixedBills.reduce((s, i) => s + i.periodTarget, 0);
+    const staffTarget = staff.reduce((s, i) => s + i.periodTarget, 0);
 
     return {
       targets: {
@@ -198,9 +211,10 @@ const Splitting: React.FC = () => {
         insuranceTarget,
         dealerTarget,
         rentTarget,
-        totalObligationTarget: emiTarget + insuranceTarget + dealerTarget + rentTarget,
+        staffTarget,
+        totalObligationTarget: emiTarget + insuranceTarget + dealerTarget + rentTarget + staffTarget,
       },
-      breakdown: { emis, insurance, dealers, fixedBills },
+      breakdown: { emis, insurance, dealers, fixedBills, staff },
     };
   }, [data, period]);
 
@@ -212,7 +226,7 @@ const Splitting: React.FC = () => {
     const targets = computedView.targets;
 
     if (collectionPaise <= 0) {
-      return { emi: 0, insurance: 0, dealer: 0, rent: 0, savings: 0 };
+      return { emi: 0, insurance: 0, dealer: 0, rent: 0, staff: 0, savings: 0 };
     }
 
     if (splitMode === 'PERCENT') {
@@ -220,21 +234,23 @@ const Splitting: React.FC = () => {
       const iP = Math.max(0, parseFloat(insurancePct) || 0);
       const dP = Math.max(0, parseFloat(dealerPct) || 0);
       const rP = Math.max(0, parseFloat(rentPct) || 0);
-      const totalP = eP + iP + dP + rP;
+      const sP = Math.max(0, parseFloat(staffPct) || 0);
+      const totalP = eP + iP + dP + rP + sP;
       const factor = totalP > 100 ? 100 / totalP : 1;
 
       const emi = Math.round(collectionPaise * ((eP * factor) / 100));
       const insurance = Math.round(collectionPaise * ((iP * factor) / 100));
       const dealer = Math.round(collectionPaise * ((dP * factor) / 100));
       const rent = Math.round(collectionPaise * ((rP * factor) / 100));
-      const savings = Math.max(0, collectionPaise - (emi + insurance + dealer + rent));
-      return { emi, insurance, dealer, rent, savings };
+      const staff = Math.round(collectionPaise * ((sP * factor) / 100));
+      const savings = Math.max(0, collectionPaise - (emi + insurance + dealer + rent + staff));
+      return { emi, insurance, dealer, rent, staff, savings };
     }
 
     // AUTO mode: reserve exact period targets; if collection < total target, scale proportionally
     const totalNeed = targets.totalObligationTarget;
     if (totalNeed <= 0) {
-      return { emi: 0, insurance: 0, dealer: 0, rent: 0, savings: collectionPaise };
+      return { emi: 0, insurance: 0, dealer: 0, rent: 0, staff: 0, savings: collectionPaise };
     }
 
     if (collectionPaise >= totalNeed) {
@@ -242,17 +258,19 @@ const Splitting: React.FC = () => {
       const insurance = targets.insuranceTarget;
       const dealer = targets.dealerTarget;
       const rent = targets.rentTarget;
-      const savings = collectionPaise - (emi + insurance + dealer + rent);
-      return { emi, insurance, dealer, rent, savings };
+      const staff = targets.staffTarget;
+      const savings = collectionPaise - (emi + insurance + dealer + rent + staff);
+      return { emi, insurance, dealer, rent, staff, savings };
     }
 
     const ratio = collectionPaise / totalNeed;
     const emi = Math.round(targets.emiTarget * ratio);
     const insurance = Math.round(targets.insuranceTarget * ratio);
     const dealer = Math.round(targets.dealerTarget * ratio);
-    const rent = Math.max(0, collectionPaise - emi - insurance - dealer);
-    return { emi, insurance, dealer, rent, savings: 0 };
-  }, [collectionPaise, computedView, splitMode, emiPct, insurancePct, dealerPct, rentPct]);
+    const rent = Math.round(targets.rentTarget * ratio);
+    const staff = Math.max(0, collectionPaise - emi - insurance - dealer - rent);
+    return { emi, insurance, dealer, rent, staff, savings: 0 };
+  }, [collectionPaise, computedView, splitMode, emiPct, insurancePct, dealerPct, rentPct, staffPct]);
 
   const pctOf = (part: number) =>
     collectionPaise > 0 ? `${((part / collectionPaise) * 100).toFixed(1)}%` : '0%';
@@ -274,6 +292,7 @@ const Splitting: React.FC = () => {
         insuranceRupees: splitResult.insurance / 100,
         dealerRupees: splitResult.dealer / 100,
         rentRupees: splitResult.rent / 100,
+        staffRupees: splitResult.staff / 100,
         savingsRupees: splitResult.savings / 100,
         cashAccountId: selectedCashAcc || undefined,
         paymentAccountId: selectedAcc || undefined,
@@ -625,7 +644,23 @@ const Splitting: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm relative overflow-hidden col-span-2 sm:col-span-1">
+                <div className="bg-white p-4 rounded-2xl border border-teal-200/80 shadow-sm relative overflow-hidden">
+                  <div className="absolute top-0 left-0 right-0 h-1 bg-teal-500" />
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span className="flex items-center gap-1">
+                      <UserCheck className="w-3.5 h-3.5 text-teal-600" /> Staff Salaries
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 text-[10px]">
+                      {pctOf(splitResult.staff)}
+                    </span>
+                  </div>
+                  <p className="text-2xl font-black text-teal-700 mt-1">{formatINR(splitResult.staff)}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {period} Target: {formatINR(computedView.targets.staffTarget)}
+                  </p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
                   <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
                   <div className="flex items-center justify-between text-xs font-bold text-slate-500">
                     <span className="flex items-center gap-1">
@@ -713,6 +748,12 @@ const Splitting: React.FC = () => {
                     <span className="text-[10px] font-bold text-purple-800 uppercase">Rent Saved</span>
                     <p className="text-sm font-black text-purple-900 mt-0.5">
                       {formatINR(data?.reserves.totalRentReserved || 0)}
+                    </p>
+                  </div>
+                  <div className="p-2.5 bg-teal-50/70 rounded-xl">
+                    <span className="text-[10px] font-bold text-teal-800 uppercase">Staff Saved</span>
+                    <p className="text-sm font-black text-teal-900 mt-0.5">
+                      {formatINR(data?.reserves.totalStaffReserved || 0)}
                     </p>
                   </div>
                   <div className="p-2.5 bg-emerald-50/70 rounded-xl col-span-2 sm:col-span-1">
@@ -811,6 +852,22 @@ const Splitting: React.FC = () => {
                     ))
                   )}
                 </div>
+                <div className="space-y-2">
+                  <h4 className="font-bold text-teal-800 uppercase text-[11px]">
+                    Active Staff Salaries ({computedView.breakdown.staff.length})
+                  </h4>
+                  {computedView.breakdown.staff.length === 0 ? (
+                    <p className="text-slate-400">No active staff</p>
+                  ) : (
+                    computedView.breakdown.staff.map((item) => (
+                      <div key={item.id} className="p-2.5 bg-teal-50/60 rounded-xl flex justify-between gap-2">
+                        <span className="font-medium text-slate-700 truncate">{item.name}</span>
+                        <span className="font-bold text-teal-700 shrink-0">{formatINR(item.periodTarget)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
                 <div className="space-y-2">
                   <h4 className="font-bold text-indigo-800 uppercase text-[11px]">
                     Active EMIs ({computedView.breakdown.emis.length})
