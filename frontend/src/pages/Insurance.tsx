@@ -572,49 +572,52 @@ const Insurance: React.FC = () => {
       : 0;
 
   return (
-    <div className="max-w-7xl mx-auto flex flex-col gap-3 md:h-[calc(100vh-2.5rem)]">
-      {/* Top Banner (Compact) */}
-      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-white px-4 py-3 rounded-2xl border border-slate-200/80 shadow-sm">
-        <div>
-          <div className="flex items-center space-x-2">
-            <h2 className="text-xl font-black text-slate-800 tracking-tight">Insurance Portfolio</h2>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-              {filteredPolicies.length} Policies
+    <div className="max-w-7xl mx-auto flex flex-col gap-2 sm:gap-3 h-full">
+      {/* Top Banner (Responsive Compact) */}
+      <div className="shrink-0 flex items-center justify-between gap-2 bg-white px-3 py-2 sm:px-4 sm:py-3 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base sm:text-xl font-black text-slate-800 tracking-tight truncate">
+              Insurance Portfolio
+            </h2>
+            <span className="px-2 py-0.5 rounded-full text-[11px] sm:text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+              {filteredPolicies.length} <span className="hidden sm:inline">Policies</span>
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+          <p className="hidden sm:block text-[11px] text-slate-500 font-medium mt-0.5 truncate">
             Track policies, premiums, maturity dates & recurring renewal schedules
           </p>
         </div>
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center gap-2.5 shrink-0">
           <div className="text-right hidden sm:block">
             <span className="text-[10px] uppercase font-bold text-slate-400">Active Cycle Premium</span>
             <p className="text-sm font-black text-indigo-600">{formatINR(totalAnnualPremium)}</p>
           </div>
           <button
             onClick={openCreateModal}
-            className="flex items-center space-x-1.5 px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
+            className="flex items-center space-x-1 px-3 py-1.5 sm:px-3.5 sm:py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
           >
-            <Plus className="w-4 h-4" />
-            <span>Add Policy</span>
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="sm:hidden">Add</span>
+            <span className="hidden sm:inline">Add Policy</span>
           </button>
         </div>
       </div>
 
-      {/* Live Summary Row: 3 Boxes (All Policies) or 5 Boxes in 1 Row on Desktop (Selected Policy) */}
-      <div className="shrink-0 space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <p className="text-xs font-bold text-slate-600 truncate">
+      {/* Live Summary Row: 3 equal boxes on all screens; +2 Date boxes below on mobile/tablet & inline 5-col on desktop */}
+      <div className="shrink-0 space-y-1">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <p className="text-[11px] sm:text-xs font-bold text-slate-600 truncate">
             {selectedPolicy ? (
               <span>
-                Selected:{' '}
+                <span className="text-slate-400 font-semibold">Selected:</span>{' '}
                 <span className="text-brand-700 font-black">{selectedPolicy.policyName}</span>{' '}
-                <span className="text-slate-400 font-mono">(#{selectedPolicy.policyNumber})</span>
+                <span className="hidden sm:inline text-slate-400 font-mono">(#{selectedPolicy.policyNumber})</span>
               </span>
             ) : (
               <span>
-                Portfolio Totals (<span className="text-indigo-700 font-black">{filteredPolicies.length} Policies</span>){' '}
-                <span className="text-slate-400 font-normal hidden sm:inline">— Tap any policy card to view its totals & dates</span>
+                Totals (<span className="text-indigo-700 font-black">{filteredPolicies.length} Policies</span>)
+                <span className="text-slate-400 font-normal hidden sm:inline"> — Tap any policy card to view its totals & dates</span>
               </span>
             )}
           </p>
@@ -622,270 +625,298 @@ const Insurance: React.FC = () => {
             <button
               type="button"
               onClick={() => setSelectedPolicyId(null)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-900 text-white transition-colors shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-slate-800 hover:bg-slate-900 text-white transition-colors shrink-0"
             >
               <X className="w-3 h-3" />
-              <span>Show All ({filteredPolicies.length})</span>
+              <span>All ({filteredPolicies.length})</span>
             </button>
           )}
         </div>
 
-        <div
-          className={`grid gap-2.5 ${
-            selectedPolicy
-              ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-5'
-              : 'grid-cols-1 sm:grid-cols-3'
-          }`}
-        >
-          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-indigo-200/80 shadow-sm relative overflow-hidden">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-indigo-500" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
-              {selectedPolicy ? 'Policy Total To Pay' : 'Total To Pay (All)'}
-            </span>
-            <p className="text-lg xl:text-xl font-black text-indigo-700 mt-0.5 truncate">
-              {formatINR(liveSummary.totalPayable)}
-            </p>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {liveSummary.totalInstallments} total installments
-            </p>
-          </div>
-
-          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">
-                Paid Till Now
+        <div className={selectedPolicy ? 'grid grid-cols-1 lg:grid-cols-5 gap-1.5 sm:gap-2.5' : ''}>
+          <div
+            className={`grid grid-cols-3 gap-1.5 sm:gap-2.5 ${
+              selectedPolicy ? 'lg:col-span-3' : ''
+            }`}
+          >
+            <div className="bg-white px-2 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-indigo-200/80 shadow-sm relative overflow-hidden">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-indigo-500" />
+              <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+                <span className="sm:hidden">{selectedPolicy ? 'Policy Total' : 'Total'}</span>
+                <span className="hidden sm:inline">{selectedPolicy ? 'Policy Total To Pay' : 'Total To Pay (All)'}</span>
               </span>
-              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800 shrink-0">
-                {paidPercent}%
-              </span>
+              <p className="text-[13px] sm:text-lg xl:text-xl font-black text-indigo-700 mt-0.5 tabular-nums truncate">
+                {formatINR(liveSummary.totalPayable)}
+              </p>
+              <p className="text-[9px] sm:text-[11px] text-slate-500 font-medium truncate">
+                {liveSummary.totalInstallments} <span className="sm:hidden">dues</span>
+                <span className="hidden sm:inline">total installments</span>
+              </p>
             </div>
-            <p className="text-lg xl:text-xl font-black text-emerald-600 mt-0.5 truncate">
-              {formatINR(liveSummary.paidTillNow)}
-            </p>
-            <div className="mt-1 h-1 w-full bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(0, paidPercent))}%` }}
-              />
-            </div>
-            <p className="text-[11px] text-slate-500 font-medium mt-0.5 truncate">
-              {liveSummary.paidInstallments}/{liveSummary.totalInstallments} paid
-            </p>
-          </div>
 
-          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-rose-200/80 shadow-sm relative overflow-hidden">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-rose-500" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
-              {selectedPolicy ? 'Remaining Balance' : 'Balance Left To Pay'}
-            </span>
-            <p
-              className={`text-lg xl:text-xl font-black mt-0.5 truncate ${
-                liveSummary.remainingToPay === 0 ? 'text-emerald-600' : 'text-rose-600'
-              }`}
-            >
-              {formatINR(liveSummary.remainingToPay)}
-            </p>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {liveSummary.remainingInstallments === 0
-                ? 'All installments paid'
-                : `${liveSummary.remainingInstallments} installments left`}
-            </p>
+            <div className="bg-white px-2 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-emerald-200/80 shadow-sm relative overflow-hidden">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">
+                  <span className="sm:hidden">Paid</span>
+                  <span className="hidden sm:inline">Paid Till Now</span>
+                </span>
+                <span className="px-1 sm:px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-extrabold bg-emerald-100 text-emerald-800 shrink-0">
+                  {paidPercent}%
+                </span>
+              </div>
+              <p className="text-[13px] sm:text-lg xl:text-xl font-black text-emerald-600 mt-0.5 tabular-nums truncate">
+                {formatINR(liveSummary.paidTillNow)}
+              </p>
+              <div className="mt-1 h-1 w-full bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, paidPercent))}%` }}
+                />
+              </div>
+              <p className="text-[9px] sm:text-[11px] text-slate-500 font-medium mt-0.5 truncate">
+                {liveSummary.paidInstallments}/{liveSummary.totalInstallments} paid
+              </p>
+            </div>
+
+            <div className="bg-white px-2 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-rose-200/80 shadow-sm relative overflow-hidden">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-rose-500" />
+              <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+                <span className="sm:hidden">Balance</span>
+                <span className="hidden sm:inline">{selectedPolicy ? 'Remaining Balance' : 'Balance Left To Pay'}</span>
+              </span>
+              <p
+                className={`text-[13px] sm:text-lg xl:text-xl font-black mt-0.5 tabular-nums truncate ${
+                  liveSummary.remainingToPay === 0 ? 'text-emerald-600' : 'text-rose-600'
+                }`}
+              >
+                {formatINR(liveSummary.remainingToPay)}
+              </p>
+              <p className="text-[9px] sm:text-[11px] text-slate-500 font-medium truncate">
+                {liveSummary.remainingInstallments === 0 ? (
+                  'All paid'
+                ) : (
+                  <>
+                    {liveSummary.remainingInstallments} <span className="sm:hidden">left</span>
+                    <span className="hidden sm:inline">installments left</span>
+                  </>
+                )}
+              </p>
+            </div>
           </div>
 
           {selectedPolicy && (
-            <>
-              <div className="bg-white px-3.5 py-2.5 rounded-xl border border-sky-200/90 shadow-sm relative overflow-hidden">
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2.5 lg:col-span-2">
+              <div className="bg-white px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 rounded-xl border border-sky-200/90 shadow-sm relative overflow-hidden">
                 <div className="absolute top-0 left-0 right-0 h-1 bg-sky-500" />
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
                   Start Date
                 </span>
-                <p className="text-lg xl:text-xl font-black text-sky-700 mt-0.5 flex items-center gap-1 truncate">
-                  <Calendar className="w-4 h-4 text-sky-500 shrink-0" />
+                <p className="text-xs sm:text-lg xl:text-xl font-black text-sky-700 mt-0.5 flex items-center gap-1 truncate">
+                  <Calendar className="w-3 h-3 sm:w-4 sm:h-4 text-sky-500 shrink-0" />
                   <span>
                     {selectedPolicy.startDate
                       ? new Date(selectedPolicy.startDate).toLocaleDateString('en-IN')
                       : '-'}
                   </span>
                 </p>
-                <p className="text-[11px] text-sky-700 font-medium truncate">
+                <p className="hidden sm:block text-[11px] text-sky-700 font-medium truncate">
                   {formatFrequencyLabel(selectedPolicy.frequency)}
                 </p>
               </div>
 
-              <div className="bg-white px-3.5 py-2.5 rounded-xl border border-purple-200/90 shadow-sm relative overflow-hidden col-span-2 md:col-span-1">
+              <div className="bg-white px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 rounded-xl border border-purple-200/90 shadow-sm relative overflow-hidden">
                 <div className="absolute top-0 left-0 right-0 h-1 bg-purple-500" />
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
+                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 block truncate">
                   End / Expiry Date
                 </span>
-                <p className="text-lg xl:text-xl font-black text-purple-700 mt-0.5 flex items-center gap-1 truncate">
-                  <Calendar className="w-4 h-4 text-purple-500 shrink-0" />
+                <p className="text-xs sm:text-lg xl:text-xl font-black text-purple-700 mt-0.5 flex items-center gap-1 truncate">
+                  <Calendar className="w-3 h-3 sm:w-4 sm:h-4 text-purple-500 shrink-0" />
                   <span>
                     {selectedPolicy.expiryDate
                       ? new Date(selectedPolicy.expiryDate).toLocaleDateString('en-IN')
                       : '-'}
                   </span>
                 </p>
-                <p className="text-[11px] text-purple-700 font-medium truncate">
+                <p className="hidden sm:block text-[11px] text-purple-700 font-medium truncate">
                   {selectedPolicy.maturityDate
                     ? `Matures: ${new Date(selectedPolicy.maturityDate).toLocaleDateString('en-IN')}`
                     : selectedPolicy.status}
                 </p>
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>
 
-      {/* Search, Sort & Renewal Filter (Compact) */}
-      <div className="shrink-0 flex flex-col lg:flex-row gap-2.5 bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-sm">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 absolute left-3 top-2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search by policy name, company, policy number, or holder..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Search, Sort & Renewal Filter (Responsive Compact) */}
+      <div className="shrink-0 relative z-20 flex flex-col lg:flex-row gap-1.5 sm:gap-2.5 bg-white p-2 sm:p-2.5 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div className="flex items-center gap-1.5 flex-1">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 absolute left-3 top-2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search policy, company, number..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-8 sm:pl-9 pr-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+          </div>
           {hasPre2027ActiveDue && (
             <button
               type="button"
               onClick={handleCatchUpPre2027}
               disabled={saving}
-              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
+              className="px-2 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors shrink-0"
             >
-              Mark Pre-2027 Paid
+              <span className="sm:hidden">Sync &lt;27</span>
+              <span className="hidden sm:inline">Mark Pre-2027 Paid</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setStartDateOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors shrink-0"
             title="Toggle Start Date sort order"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-brand-600" />
-            <span>Start Date: {startDateOrder === 'desc' ? 'Newest ↓' : 'Oldest ↑'}</span>
+            <span className="sm:hidden">{startDateOrder === 'desc' ? 'New ↓' : 'Old ↑'}</span>
+            <span className="hidden sm:inline">
+              Start Date: {startDateOrder === 'desc' ? 'Newest ↓' : 'Oldest ↑'}
+            </span>
           </button>
-          <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
+        </div>
+
+        <div className="grid grid-cols-4 sm:flex items-center gap-1 bg-slate-100 p-1 rounded-xl w-full lg:w-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('ALL');
+              setSelectedMonth(null);
+              setMonthDropdownOpen(false);
+            }}
+            className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all text-center ${
+              statusFilter === 'ALL' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            All
+          </button>
+
+          <div className="relative" ref={monthDropdownRef}>
             <button
               type="button"
+              onClick={() => setMonthDropdownOpen((prev) => !prev)}
+              className={`w-full flex items-center justify-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all ${
+                statusFilter === 'BY_MONTH' && selectedMonth !== null
+                  ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <Calendar className="w-3 h-3 shrink-0 hidden sm:inline" />
+              <span className="truncate">
+                {statusFilter === 'BY_MONTH' && selectedMonth !== null ? (
+                  <>
+                    <span className="sm:hidden">{MONTH_OPTIONS[selectedMonth].short}</span>
+                    <span className="hidden sm:inline">
+                      {MONTH_OPTIONS[selectedMonth].full} ({monthDueCounts[selectedMonth]})
+                    </span>
+                  </>
+                ) : (
+                  'Month'
+                )}
+              </span>
+              <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${monthDropdownOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {monthDropdownOpen && (
+              <div className="absolute left-1/2 -translate-x-1/2 sm:translate-x-0 sm:left-auto sm:right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-3 z-30">
+                <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Filter Dues By Month
+                  </span>
+                  {selectedMonth !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMonth(null);
+                        setStatusFilter('ALL');
+                        setMonthDropdownOpen(false);
+                      }}
+                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {MONTH_OPTIONS.map((m) => {
+                    const count = monthDueCounts[m.index];
+                    const isActive = statusFilter === 'BY_MONTH' && selectedMonth === m.index;
+                    return (
+                      <button
+                        key={m.index}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMonth(m.index);
+                          setStatusFilter('BY_MONTH');
+                          setMonthDropdownOpen(false);
+                        }}
+                        className={`px-2 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between transition-all ${
+                          isActive
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : count > 0
+                            ? 'bg-slate-50 hover:bg-indigo-50 text-slate-800 border border-slate-200/80'
+                            : 'bg-slate-50/50 text-slate-400 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span>{m.short}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : count > 0
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-slate-200/60 text-slate-400'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {(['OVERDUE', 'COMPLETED'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
               onClick={() => {
-                setStatusFilter('ALL');
+                setStatusFilter(tab);
                 setSelectedMonth(null);
                 setMonthDropdownOpen(false);
               }}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                statusFilter === 'ALL' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+              className={`px-1.5 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all text-center truncate ${
+                statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
               }`}
             >
-              All
-            </button>
-
-            <div className="relative" ref={monthDropdownRef}>
-              <button
-                type="button"
-                onClick={() => setMonthDropdownOpen((prev) => !prev)}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                  statusFilter === 'BY_MONTH' && selectedMonth !== null
-                    ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200'
-                    : 'text-slate-600 hover:text-slate-800'
-                }`}
-              >
-                <Calendar className="w-3 h-3" />
-                <span>
-                  {statusFilter === 'BY_MONTH' && selectedMonth !== null
-                    ? `${MONTH_OPTIONS[selectedMonth].full} (${monthDueCounts[selectedMonth]})`
-                    : 'Month'}
-                </span>
-                <ChevronDown className={`w-3 h-3 transition-transform ${monthDropdownOpen ? 'rotate-180' : ''}`} />
-              </button>
-
-              {monthDropdownOpen && (
-                <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-3 z-30">
-                  <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Filter Dues By Month
-                    </span>
-                    {selectedMonth !== null && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedMonth(null);
-                          setStatusFilter('ALL');
-                          setMonthDropdownOpen(false);
-                        }}
-                        className="text-[11px] font-bold text-rose-600 hover:text-rose-700"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {MONTH_OPTIONS.map((m) => {
-                      const count = monthDueCounts[m.index];
-                      const isActive = statusFilter === 'BY_MONTH' && selectedMonth === m.index;
-                      return (
-                        <button
-                          key={m.index}
-                          type="button"
-                          onClick={() => {
-                            setSelectedMonth(m.index);
-                            setStatusFilter('BY_MONTH');
-                            setMonthDropdownOpen(false);
-                          }}
-                          className={`px-2 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between transition-all ${
-                            isActive
-                              ? 'bg-indigo-600 text-white shadow-sm'
-                              : count > 0
-                              ? 'bg-slate-50 hover:bg-indigo-50 text-slate-800 border border-slate-200/80'
-                              : 'bg-slate-50/50 text-slate-400 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span>{m.short}</span>
-                          <span
-                            className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                              isActive
-                                ? 'bg-white/20 text-white'
-                                : count > 0
-                                ? 'bg-indigo-100 text-indigo-700'
-                                : 'bg-slate-200/60 text-slate-400'
-                            }`}
-                          >
-                            {count}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+              {tab === 'OVERDUE' ? (
+                'Overdue'
+              ) : (
+                <>
+                  <span className="sm:hidden">Paid</span>
+                  <span className="hidden sm:inline">Paid / Completed</span>
+                </>
               )}
-            </div>
-
-            {(['OVERDUE', 'COMPLETED'] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => {
-                  setStatusFilter(tab);
-                  setSelectedMonth(null);
-                  setMonthDropdownOpen(false);
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                  statusFilter === tab ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                {tab === 'OVERDUE' ? 'Overdue' : 'Paid / Completed'}
-              </button>
-            ))}
-          </div>
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Auto-Adjusted Dedicated Scrollable Grid of Policies */}
-      <div className="flex-1 min-h-[320px] max-h-[65vh] md:max-h-none overflow-y-auto pr-1.5 pb-20 rounded-2xl border border-slate-200/60 bg-slate-100/50 p-3">
+      {/* Auto-Adjusted Dedicated Scrollable Grid of Policies (fills remaining screen height on every device) */}
+      <div className="flex-1 min-h-0 md:min-h-[260px] overflow-y-auto pr-1 pb-4 lg:pb-20 rounded-2xl border border-slate-200/60 bg-slate-100/50 p-2 sm:p-3">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {loading ? (
           <div className="col-span-full py-16 text-center text-slate-400 flex flex-col items-center justify-center space-y-2">

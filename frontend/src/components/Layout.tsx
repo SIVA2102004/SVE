@@ -79,7 +79,7 @@ const Layout: React.FC = () => {
   const allowedNavItems = navItems.filter(item => user && item.roles.includes(user.role));
 
   return (
-    <div className="flex h-screen bg-slate-50 overflow-hidden font-sans">
+    <div className="flex h-[100dvh] bg-slate-50 overflow-hidden font-sans">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex flex-col w-64 bg-navy-950 text-white border-r border-navy-900 shadow-xl">
         <div className="p-5 border-b border-navy-800 flex items-center justify-between">
