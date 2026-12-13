@@ -289,7 +289,7 @@ const Layout: React.FC = () => {
         )}
 
         {/* Dynamic Page Outlet */}
-        <main className="flex-1 overflow-y-auto p-3 md:px-5 md:pt-4 md:pb-6 lg:px-6 lg:pt-4 lg:pb-6 bg-slate-50">
+        <main className="flex-1 overflow-y-auto p-3 md:px-5 md:pt-4 md:pb-6 lg:px-6 lg:pt-4 lg:pb-6 bg-gradient-to-br from-slate-50 via-indigo-50/25 to-emerald-50/20">
           <Outlet />
         </main>
 
