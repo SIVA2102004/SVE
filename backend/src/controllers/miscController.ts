@@ -200,12 +200,24 @@ function addDays(date: Date, days: number): Date {
 
 export const getInsurancePolicies = async (_req: AuthRequest, res: Response) => {
   try {
-    const [policies, reminders] = await Promise.all([
+    const [policies, reminders, insuranceTxs] = await Promise.all([
       prisma.insurancePolicy.findMany({
         orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }],
       }),
       prisma.reminder.findMany({
         where: { type: 'INSURANCE_EXPIRY' },
+      }),
+      prisma.transaction.findMany({
+        where: { type: 'INSURANCE' },
+        orderBy: { date: 'desc' },
+        select: {
+          id: true,
+          amount: true,
+          date: true,
+          paymentMethod: true,
+          reference: true,
+          description: true,
+        },
       }),
     ]);
 
@@ -216,12 +228,21 @@ export const getInsurancePolicies = async (_req: AuthRequest, res: Response) => 
       }
     }
 
+    const txByPolicyNumber = new Map<string, typeof insuranceTxs>();
+    for (const t of insuranceTxs) {
+      if (!t.reference) continue;
+      const list = txByPolicyNumber.get(t.reference) || [];
+      list.push(t);
+      txByPolicyNumber.set(t.reference, list);
+    }
+
     const enriched = policies.map((p) => {
       const nextDue = p.nextPaymentDate || p.expiryDate;
       const fallbackIntimation = subtractDays(new Date(nextDue), p.reminderDays || 7);
       return {
         ...p,
         nextIntimationDate: reminderMap.get(p.id) || fallbackIntimation,
+        paymentLogs: txByPolicyNumber.get(p.policyNumber) || [],
       };
     });
 

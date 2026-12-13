@@ -15,6 +15,7 @@ import {
   Search,
   ArrowUpDown,
   ChevronDown,
+  History,
 } from 'lucide-react';
 
 interface InsurancePolicy {
@@ -38,6 +39,13 @@ interface InsurancePolicy {
   vehicleOrAsset?: string;
   status: string;
   notes?: string;
+  paymentLogs?: Array<{
+    id: string;
+    amount: number;
+    date: string;
+    paymentMethod: string;
+    description?: string | null;
+  }>;
 }
 
 function addDaysStr(dateStr: string, days: number): string {
@@ -221,6 +229,7 @@ const Insurance: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<InsurancePolicy | null>(null);
   const [payModalPolicy, setPayModalPolicy] = useState<InsurancePolicy | null>(null);
+  const [logModalPolicy, setLogModalPolicy] = useState<InsurancePolicy | null>(null);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedAcc, setSelectedAcc] = useState('');
   const [payMode, setPayMode] = useState('BANK');
@@ -1110,7 +1119,7 @@ const Insurance: React.FC = () => {
                   {isCompletedPolicy ? (
                     <div className="flex-1 py-2 px-3 bg-emerald-50 text-emerald-800 font-semibold rounded-xl text-xs flex items-center justify-center space-x-1.5 border border-emerald-200">
                       <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>All Premiums Paid Up to Expiry</span>
+                      <span>All Premiums Paid</span>
                     </div>
                   ) : (
                     <button
@@ -1124,6 +1133,18 @@ const Insurance: React.FC = () => {
                       <span>Pay Premium</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLogModalPolicy(p);
+                    }}
+                    className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center space-x-1 shrink-0"
+                    title="View Payment Log"
+                  >
+                    <History className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>View Log</span>
+                  </button>
                 </div>
               </div>
             );
@@ -1501,6 +1522,72 @@ const Insurance: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* POLICY PAYMENT LOG MODAL */}
+      {logModalPolicy && (() => {
+        const stats = computePolicyPaymentTotals(logModalPolicy);
+        const logs = logModalPolicy.paymentLogs || [];
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/70 backdrop-blur-sm">
+            <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[85vh] flex flex-col">
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <div>
+                  <h3 className="font-bold text-base text-slate-800">Policy Payment Log</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {logModalPolicy.policyName} (#{logModalPolicy.policyNumber})
+                  </p>
+                </div>
+                <button onClick={() => setLogModalPolicy(null)}>
+                  <X className="w-5 h-5 text-slate-400" />
+                </button>
+              </div>
+              <div className="p-5 overflow-y-auto space-y-4">
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="p-2.5 bg-indigo-50 rounded-xl">
+                    <span className="text-[10px] font-bold uppercase text-indigo-700">Total</span>
+                    <p className="text-sm font-black text-indigo-900 mt-0.5">{formatINR(stats.totalAmount)}</p>
+                  </div>
+                  <div className="p-2.5 bg-emerald-50 rounded-xl">
+                    <span className="text-[10px] font-bold uppercase text-emerald-700">Paid ({stats.paidInstallments})</span>
+                    <p className="text-sm font-black text-emerald-900 mt-0.5">{formatINR(stats.paidAmount)}</p>
+                  </div>
+                  <div className="p-2.5 bg-rose-50 rounded-xl">
+                    <span className="text-[10px] font-bold uppercase text-rose-700">Balance ({stats.remainingInstallments})</span>
+                    <p className="text-sm font-black text-rose-900 mt-0.5">{formatINR(stats.remainingAmount)}</p>
+                  </div>
+                </div>
+
+                {stats.paidInstallments > logs.length && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900">
+                    Historical cycles up to <strong>31/12/2026</strong> ({stats.paidInstallments - logs.length} installments) were marked paid automatically. Manual payments from <strong>01/01/2027</strong> appear below.
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Recorded Transactions ({logs.length})
+                  </h4>
+                  {logs.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-6 text-center bg-slate-50 rounded-xl">
+                      No manual premium payments recorded yet.
+                    </p>
+                  ) : (
+                    logs.map((tx) => (
+                      <div key={tx.id} className="p-3 bg-slate-50 rounded-xl flex items-center justify-between text-xs border border-slate-200/70">
+                        <div>
+                          <p className="font-bold text-slate-800">{new Date(tx.date).toLocaleDateString('en-IN')}</p>
+                          <p className="text-[11px] text-slate-500">{tx.paymentMethod}{tx.description ? ` • ${tx.description}` : ''}</p>
+                        </div>
+                        <span className="font-black text-emerald-700">{formatINR(tx.amount)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
