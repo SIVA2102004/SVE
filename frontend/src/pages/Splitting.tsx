@@ -83,7 +83,7 @@ const Splitting: React.FC = () => {
     try {
       setLoading(true);
       const [sRes, aRes] = await Promise.all([
-        api.get(`/splitting/summary?period=${period}&scope=${scope}`),
+        api.get(`/splitting/summary?period=DAY&scope=${scope}`),
         api.get('/payment-accounts'),
       ]);
       setData(sRes.data);
@@ -99,21 +99,84 @@ const Splitting: React.FC = () => {
 
   useEffect(() => {
     fetchSummary();
-  }, [period, scope]);
+  }, [scope]);
 
   useEffect(() => {
     if (lastEvent) fetchSummary();
   }, [lastEvent]);
 
+  const computedView = useMemo(() => {
+    if (!data) {
+      return {
+        targets: { emiTarget: 0, insuranceTarget: 0, dealerTarget: 0, totalObligationTarget: 0 },
+        breakdown: { emis: [], insurance: [], dealers: [] },
+      };
+    }
+
+    const INS_MULT: Record<string, number> = {
+      MONTHLY: 12,
+      TWO_MONTHS: 6,
+      QUARTERLY: 4,
+      HALF_YEARLY: 2,
+      YEARLY: 1,
+      SINGLE: 1,
+    };
+
+    const emis = (data.breakdown?.emis || []).map((l) => {
+      const m = l.baseAmount;
+      const periodTarget =
+        period === 'DAY' ? Math.round(m / 30) : period === 'MONTH' ? m : period === 'HALF_YEARLY' ? m * 6 : m * 12;
+      return { ...l, periodTarget };
+    });
+
+    const insurance = (data.breakdown?.insurance || []).map((p) => {
+      const annual = p.baseAmount * (INS_MULT[p.frequency] || 1);
+      const periodTarget =
+        period === 'DAY'
+          ? Math.round(annual / 365)
+          : period === 'MONTH'
+          ? Math.round(annual / 12)
+          : period === 'HALF_YEARLY'
+          ? Math.round(annual / 2)
+          : annual;
+      return { ...p, periodTarget };
+    });
+
+    const nowMs = Date.now();
+    const dealers = (data.breakdown?.dealers || []).map((d) => {
+      const daysUntilVisit = d.nextDueDate
+        ? Math.max(1, Math.min(30, Math.ceil((new Date(d.nextDueDate).getTime() - nowMs) / 86400000)))
+        : 7;
+      const periodTarget =
+        period === 'DAY'
+          ? Math.round(d.baseAmount / daysUntilVisit)
+          : period === 'MONTH'
+          ? d.baseAmount
+          : period === 'HALF_YEARLY'
+          ? d.baseAmount * 6
+          : d.baseAmount * 12;
+      return { ...d, periodTarget };
+    });
+
+    const emiTarget = emis.reduce((s, i) => s + i.periodTarget, 0);
+    const insuranceTarget = insurance.reduce((s, i) => s + i.periodTarget, 0);
+    const dealerTarget = dealers.reduce((s, i) => s + i.periodTarget, 0);
+
+    return {
+      targets: {
+        emiTarget,
+        insuranceTarget,
+        dealerTarget,
+        totalObligationTarget: emiTarget + insuranceTarget + dealerTarget,
+      },
+      breakdown: { emis, insurance, dealers },
+    };
+  }, [data, period]);
+
   const collectionPaise = Math.max(0, Math.round((parseFloat(collectionRupees) || 0) * 100));
 
   const splitResult = useMemo(() => {
-    const targets = data?.targets || {
-      emiTarget: 0,
-      insuranceTarget: 0,
-      dealerTarget: 0,
-      totalObligationTarget: 0,
-    };
+    const targets = computedView.targets;
 
     if (collectionPaise <= 0) {
       return { emi: 0, insurance: 0, dealer: 0, savings: 0 };
@@ -389,7 +452,7 @@ const Splitting: React.FC = () => {
                   </div>
                   <p className="text-2xl font-black text-indigo-700 mt-1">{formatINR(splitResult.emi)}</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {period} Target: {formatINR(data?.targets.emiTarget || 0)}
+                    {period} Target: {formatINR(computedView.targets.emiTarget)}
                   </p>
                 </div>
 
@@ -405,7 +468,7 @@ const Splitting: React.FC = () => {
                   </div>
                   <p className="text-2xl font-black text-sky-700 mt-1">{formatINR(splitResult.insurance)}</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {period} Target: {formatINR(data?.targets.insuranceTarget || 0)}
+                    {period} Target: {formatINR(computedView.targets.insuranceTarget)}
                   </p>
                 </div>
 
@@ -421,7 +484,7 @@ const Splitting: React.FC = () => {
                   </div>
                   <p className="text-2xl font-black text-amber-700 mt-1">{formatINR(splitResult.dealer)}</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {period} Target: {formatINR(data?.targets.dealerTarget || 0)}
+                    {period} Target: {formatINR(computedView.targets.dealerTarget)}
                   </p>
                 </div>
 
@@ -514,12 +577,12 @@ const Splitting: React.FC = () => {
               <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                 <div className="space-y-2">
                   <h4 className="font-bold text-indigo-800 uppercase text-[11px]">
-                    Active EMIs ({data?.breakdown.emis.length || 0})
+                    Active EMIs ({computedView.breakdown.emis.length})
                   </h4>
-                  {(data?.breakdown.emis || []).length === 0 ? (
+                  {computedView.breakdown.emis.length === 0 ? (
                     <p className="text-slate-400">No active EMIs</p>
                   ) : (
-                    data?.breakdown.emis.map((item) => (
+                    computedView.breakdown.emis.map((item) => (
                       <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl flex justify-between gap-2">
                         <span className="font-medium text-slate-700 truncate">{item.name}</span>
                         <span className="font-bold text-indigo-700 shrink-0">{formatINR(item.periodTarget)}</span>
@@ -530,12 +593,12 @@ const Splitting: React.FC = () => {
 
                 <div className="space-y-2">
                   <h4 className="font-bold text-sky-800 uppercase text-[11px]">
-                    Active Insurance ({data?.breakdown.insurance.length || 0})
+                    Active Insurance ({computedView.breakdown.insurance.length})
                   </h4>
-                  {(data?.breakdown.insurance || []).length === 0 ? (
+                  {computedView.breakdown.insurance.length === 0 ? (
                     <p className="text-slate-400">No active insurance policies</p>
                   ) : (
-                    data?.breakdown.insurance.map((item) => (
+                    computedView.breakdown.insurance.map((item) => (
                       <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl flex justify-between gap-2">
                         <span className="font-medium text-slate-700 truncate">{item.name}</span>
                         <span className="font-bold text-sky-700 shrink-0">{formatINR(item.periodTarget)}</span>
@@ -546,12 +609,12 @@ const Splitting: React.FC = () => {
 
                 <div className="space-y-2">
                   <h4 className="font-bold text-amber-800 uppercase text-[11px]">
-                    Pending Dealers ({data?.breakdown.dealers.length || 0})
+                    Pending Dealers ({computedView.breakdown.dealers.length})
                   </h4>
-                  {(data?.breakdown.dealers || []).length === 0 ? (
+                  {computedView.breakdown.dealers.length === 0 ? (
                     <p className="text-slate-400">No pending dealer balances</p>
                   ) : (
-                    data?.breakdown.dealers.map((item) => (
+                    computedView.breakdown.dealers.map((item) => (
                       <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl flex justify-between gap-2">
                         <span className="font-medium text-slate-700 truncate">{item.name}</span>
                         <span className="font-bold text-amber-700 shrink-0">{formatINR(item.periodTarget)}</span>
