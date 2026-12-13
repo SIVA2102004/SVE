@@ -14,6 +14,10 @@ import {
  */
 export async function executeAutoAbsentCheck(): Promise<number> {
   const today = getTodayIST();
+  // Staff attendance tracking starts cleanly from 01/01/2027
+  if (today < new Date('2027-01-01T00:00:00.000Z')) {
+    return 0;
+  }
 
   const activeStaff = await prisma.staff.findMany({
     where: { status: 'ACTIVE' },
