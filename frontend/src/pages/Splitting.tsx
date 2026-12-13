@@ -218,6 +218,48 @@ const Splitting: React.FC = () => {
     };
   }, [data, period]);
 
+  const allPeriodTotals = useMemo(() => {
+    if (!data) return { day: 0, month: 0, halfYearly: 0, yearly: 0 };
+    const INS_MULT: Record<string, number> = {
+      MONTHLY: 12,
+      TWO_MONTHS: 6,
+      QUARTERLY: 4,
+      HALF_YEARLY: 2,
+      YEARLY: 1,
+      SINGLE: 1,
+    };
+    const nowMs = Date.now();
+    const sumFor = (p: SplitPeriod) => {
+      const emi = (data.breakdown?.emis || []).reduce((s, l) => {
+        const m = l.baseAmount;
+        return s + (p === 'DAY' ? Math.round(m / 30) : p === 'MONTH' ? m : p === 'HALF_YEARLY' ? m * 6 : m * 12);
+      }, 0);
+      const ins = (data.breakdown?.insurance || []).reduce((s, item) => {
+        const ann = item.baseAmount * (INS_MULT[item.frequency] || 1);
+        return s + (p === 'DAY' ? Math.round(ann / 365) : p === 'MONTH' ? Math.round(ann / 12) : p === 'HALF_YEARLY' ? Math.round(ann / 2) : ann);
+      }, 0);
+      const dlr = (data.breakdown?.dealers || []).reduce((s, d) => {
+        const days = d.nextDueDate ? Math.max(1, Math.min(30, Math.ceil((new Date(d.nextDueDate).getTime() - nowMs) / 86400000))) : 7;
+        return s + (p === 'DAY' ? Math.round(d.baseAmount / days) : p === 'MONTH' ? d.baseAmount : p === 'HALF_YEARLY' ? d.baseAmount * 6 : d.baseAmount * 12);
+      }, 0);
+      const rent = (data.breakdown?.fixedBills || []).reduce((s, b) => {
+        const m = b.baseAmount;
+        return s + (p === 'DAY' ? Math.round(m / 30) : p === 'MONTH' ? m : p === 'HALF_YEARLY' ? m * 6 : m * 12);
+      }, 0);
+      const stf = (data.breakdown?.staff || []).reduce((s, st) => {
+        const m = st.baseAmount;
+        return s + (p === 'DAY' ? Math.round(m / 30) : p === 'MONTH' ? m : p === 'HALF_YEARLY' ? m * 6 : m * 12);
+      }, 0);
+      return emi + ins + dlr + rent + stf;
+    };
+    return {
+      day: sumFor('DAY'),
+      month: sumFor('MONTH'),
+      halfYearly: sumFor('HALF_YEARLY'),
+      yearly: sumFor('YEARLY'),
+    };
+  }, [data]);
+
   const cashPaise = Math.max(0, Math.round((parseFloat(cashRupees) || 0) * 100));
   const accountPaise = Math.max(0, Math.round((parseFloat(accountRupees) || 0) * 100));
   const collectionPaise = cashPaise + accountPaise;
@@ -575,6 +617,31 @@ const Splitting: React.FC = () => {
                 <CheckCircle2 className="w-4 h-4" />
                 <span>{saving ? 'Saving...' : 'Save Split to Reserve Buckets'}</span>
               </button>
+
+              {/* Total Required Reserve Across All Categories (Day, Month, Half Yearly, Yearly) */}
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Total Required Reserve (EMI + Ins + Dealer + Rent + Staff)
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="p-2 bg-slate-50 rounded-xl border border-slate-200/70">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Day</span>
+                    <span className="font-black text-slate-900">{formatINR(allPeriodTotals.day)}</span>
+                  </div>
+                  <div className="p-2 bg-slate-50 rounded-xl border border-slate-200/70">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Month</span>
+                    <span className="font-black text-indigo-700">{formatINR(allPeriodTotals.month)}</span>
+                  </div>
+                  <div className="p-2 bg-slate-50 rounded-xl border border-slate-200/70">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Half Yearly</span>
+                    <span className="font-black text-sky-700">{formatINR(allPeriodTotals.halfYearly)}</span>
+                  </div>
+                  <div className="p-2 bg-slate-50 rounded-xl border border-slate-200/70">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Yearly</span>
+                    <span className="font-black text-emerald-700">{formatINR(allPeriodTotals.yearly)}</span>
+                  </div>
+                </div>
+              </div>
             </form>
 
             {/* Right: 4 Live Split Buckets + Cumulative Saved */}
